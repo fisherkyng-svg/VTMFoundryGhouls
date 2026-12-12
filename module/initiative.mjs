@@ -3,6 +3,7 @@
 // to avoid collection-lookup issues in Foundry V13+.
 
 import { celerityLevel } from './discipline-effects.mjs';
+import { USED_FLAG, sortEndOfTurn } from './celerity-v20.mjs';
 
 // Override the built-in initiative roll with V20 rules:
 // 1d10 + Dex + Wits + Celerity + wound penalty, ties broken by the static rating.
@@ -54,6 +55,10 @@ export function registerInitiativeHooks() {
       }
       if (c.actor?.getFlag('vtm-v20', 'celerityActions')) {
         await c.actor.unsetFlag('vtm-v20', 'celerityActions');
+      }
+      // V20 Celerity extra actions last one turn
+      if (game.user.isGM && c.actor?.getFlag('vtm-v20', USED_FLAG)) {
+        await c.actor.unsetFlag('vtm-v20', USED_FLAG);
       }
     }
 
@@ -130,6 +135,9 @@ export function registerInitiativeHooks() {
     for (const c of combat.combatants) {
       if (c.actor?.getFlag('vtm-v20', 'celerityActions')) {
         await c.actor.unsetFlag('vtm-v20', 'celerityActions');
+      }
+      if (c.actor?.getFlag('vtm-v20', USED_FLAG)) {
+        await c.actor.unsetFlag('vtm-v20', USED_FLAG);
       }
     }
   });
@@ -240,8 +248,33 @@ async function advanceDeclaration(combat) {
   }
 }
 
+// V20 Celerity: dots used for extra actions stop adding to initiative
+// (p. 271). Applied once declarations are in, so the declaration order
+// doesn't shift mid-phase.
+async function applyCelerityInitiative(combat) {
+  const updates = [];
+  const notes = [];
+  for (const c of combat.combatants) {
+    const n = c.getFlag('vtm-v20', 'declaration')?.v20Celerity?.count || 0;
+    if (!n || c.initiative == null) continue;
+    updates.push({
+      _id: c.id,
+      initiative: c.initiative - n,
+      'flags.vtm-v20.initRating': (c.getFlag('vtm-v20', 'initRating') || 0) - n,
+    });
+    notes.push(`${c.name} ${c.initiative} → ${c.initiative - n}`);
+  }
+  if (!updates.length) return;
+  await combat.updateEmbeddedDocuments('Combatant', updates);
+  await ChatMessage.create({
+    content: `<div class="vtm-roll"><div class="roll-meta"><i class="fas fa-bolt"></i> Celerity used for extra actions leaves initiative: ${notes.join(', ')}.</div></div>`,
+    style: CONST.CHAT_MESSAGE_STYLES.OTHER,
+  });
+}
+
 // Start resolution phase (highest init acts first)
 async function beginResolution(combat) {
+  await applyCelerityInitiative(combat);
   const first = combat.turns.find(c => c.actor && !c.defeated);
   const turnIdx = first ? combat.turns.indexOf(first) : 0;
   await combat.update({
@@ -272,6 +305,7 @@ function pendingDeferred(combat) {
   for (const c of combat.turns) {
     if (!c.actor || c.defeated) continue;
     for (const e of (c.getFlag('vtm-v20', 'deferred') || [])) {
+      if (e.endOfTurn) continue; // V20 Celerity slots wait for the end of the turn
       list.push({ combatant: c, idx: e.idx, init: e.init, delayed: !!e.delayed });
     }
   }
@@ -360,6 +394,25 @@ async function advanceResolution(combat) {
       });
       promptResolution(combat, yielded);
     } else {
+      // V20 Celerity: every regular action is done, extra actions go now,
+      // highest initiative first (p. 271)
+      const eot = [];
+      for (const c of combat.turns) {
+        if (!c.actor || c.defeated) continue;
+        for (const e of (c.getFlag('vtm-v20', 'deferred') || [])) {
+          if (e.endOfTurn) eot.push({ combatant: c, idx: e.idx, init: e.init, rating: c.getFlag('vtm-v20', 'initRating') || 0 });
+        }
+      }
+      if (eot.length) {
+        const top = sortEndOfTurn(eot)[0];
+        await combat.update({
+          turn: Math.max(combat.turns.indexOf(top.combatant), 0),
+          'flags.vtm-v20.currentResolver': null,
+          'flags.vtm-v20.deferredResolver': { combatantId: top.combatant.id, idx: top.idx, init: top.init, endOfTurn: true },
+        });
+        promptDeferred(combat, top.combatant, top.idx, top.init);
+        return;
+      }
       await combat.update({
         'flags.vtm-v20.phase': 'initiative',
         'flags.vtm-v20.currentResolver': null,

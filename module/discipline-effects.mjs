@@ -1,3 +1,5 @@
+import { isV20Celerity, dexCelerityBonus, USED_FLAG } from './celerity-v20.mjs';
+
 export function disciplineLevel(actor, name) {
   const key = String(name || '').toLowerCase();
   if (!actor || !key) return 0;
@@ -51,9 +53,15 @@ export function effectiveTraitValue(actor, path) {
   if (path === 'attributes.strength' && !isDisciplineActive(actor, 'potence')) {
     val += potenceLevel(actor);
   }
-  // Extra Actions redirects the dots into speed: no passive dice while active
-  if (path === 'attributes.dexterity' && !actor.getFlag?.('vtm-v20', 'celerityActions')) {
-    val += celerityLevel(actor);
+  // Dots committed to extra actions give no passive Dexterity dice: all of
+  // them under Speed Burst (DAV20), only the used ones under V20
+  if (path === 'attributes.dexterity') {
+    val += dexCelerityBonus({
+      mode: isV20Celerity() ? 'v20' : 'dav20',
+      cel: celerityLevel(actor),
+      used: actor.getFlag?.('vtm-v20', USED_FLAG) || 0,
+      speedBurst: !!actor.getFlag?.('vtm-v20', 'celerityActions'),
+    });
   }
   const attr = path.split('.').pop();
   if (['strength', 'dexterity', 'stamina'].includes(attr)) {

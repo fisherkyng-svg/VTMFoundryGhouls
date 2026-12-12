@@ -9,6 +9,7 @@ import { archetypeAuthentic, clanAuthentic, traitAuthentic } from './authentic-s
 import { clanWeaknessInfo, clanItemInfo, clanOptions } from './clan-weaknesses.mjs';
 import { disciplineLevel, isDisciplineActive, potenceLevel, potenceAutoSuccesses, celerityLevel, effectiveTraitValue, effectiveStrength, usesStrengthTrait } from './discipline-effects.mjs';
 import { exportSheet } from './sheet-export.mjs';
+import { isV20Celerity, isV20FullAuto, USED_FLAG, celerityLimit, v20Plan, applyV20Plan, regularSpent } from './celerity-v20.mjs';
 import { computeCarry } from './movement.mjs';
 import { isKindred, isGhoul, hasVitae, cannotSoakLethal, staminaSoaks } from './actor-kind.mjs';
 import { trackSize, countDamage, rebuildTrack } from './health-track.mjs';
@@ -118,6 +119,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       declRemoveAction: VampireSheet.#onDeclRemoveAction,
       declRemoveReload: VampireSheet.#onDeclRemoveReload,
       declConfirm: VampireSheet.#onDeclConfirm,
+      declToggleCelerity: VampireSheet.#onDeclToggleCelerity,
       resExecute: VampireSheet.#onResExecute,
       resFinish: VampireSheet.#onResFinish,
       resYield: VampireSheet.#onResYield,
@@ -125,6 +127,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       resActNow: VampireSheet.#onResActNow,
       resDeferDelay: VampireSheet.#onResDeferDelay,
       resDeferredNow: VampireSheet.#onResDeferredNow,
+      resDeferSkip: VampireSheet.#onResDeferSkip,
       toggleCompact: VampireSheet.#onToggleCompact,
       exportSheet: VampireSheet.#onExportSheet,
       manageHealth: VampireSheet.#onManageHealth,
@@ -849,6 +852,9 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       fx.push({ name: 'Movement Burst', icon: 'fa-wind', desc: `Movement speed x${celerityLevel(actor) + 1}` });
     if (actor.getFlag('vtm-v20', 'celerityActions'))
       fx.push({ name: 'Speed Burst', icon: 'fa-forward', desc: `+${Math.floor((celerityLevel(actor) || 0))} half-pools of action dice this round. Dex pools lose the Celerity bonus.` });
+    const celUsed = actor.getFlag('vtm-v20', USED_FLAG) || 0;
+    if (celUsed)
+      fx.push({ name: 'Celerity Actions', icon: 'fa-bolt', desc: `${celUsed} extra action${celUsed > 1 ? 's' : ''} this turn, full pool each, at the end of the turn. Dexterity and initiative -${celUsed}.` });
     ctx.activeEffects = fx;
 
     return ctx;
@@ -1307,7 +1313,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
               const a = (decl.actions || [])[defIdx];
               idx = (a && a.attackId === attackId && !a.reload && !a.aborted) ? defIdx : -1;
             } else {
-              idx = (decl.actions || []).findIndex((a, i) => a.attackId === attackId && !a.reload && !a.aborted && !this._resExecuted.has(i));
+              idx = (decl.actions || []).findIndex((a, i) => a.attackId === attackId && !a.reload && !a.aborted && !this._resExecuted.has(i) && !(decl.v20Celerity && a.celerity));
             }
             if (idx >= 0) {
               await this._executeResAction(idx);
@@ -1366,7 +1372,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
               const a = (decl.actions || [])[defIdx];
               idx = (a && a.attackId === attackId && !a.reload && !a.aborted) ? defIdx : -1;
             } else {
-              idx = (decl.actions || []).findIndex((a, i) => a.attackId === attackId && !a.reload && !a.aborted && !this._resExecuted.has(i));
+              idx = (decl.actions || []).findIndex((a, i) => a.attackId === attackId && !a.reload && !a.aborted && !this._resExecuted.has(i) && !(decl.v20Celerity && a.celerity));
             }
             if (idx >= 0) {
               await this._executeResAction(idx, true);
@@ -1420,7 +1426,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
             idx = (a && a.attackId === actionId && !a.aborted && (!readyType || a.readyType === readyType)) ? defIdx : -1;
           } else {
             idx = (decl.actions || []).findIndex((a, i) =>
-              a.attackId === actionId && !a.aborted && (!readyType || a.readyType === readyType) && !this._resExecuted.has(i));
+              a.attackId === actionId && !a.aborted && (!readyType || a.readyType === readyType) && !this._resExecuted.has(i) && !(decl.v20Celerity && a.celerity));
           }
           if (idx >= 0) {
             await this._executeResAction(idx);
@@ -1455,7 +1461,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
           idx = (a && a.attackId === actionId && !a.aborted && (!readyType || a.readyType === readyType)) ? defIdx : -1;
         } else {
           idx = (decl.actions || []).findIndex((a, i) =>
-            a.attackId === actionId && !a.aborted && (!readyType || a.readyType === readyType) && !this._resExecuted.has(i));
+            a.attackId === actionId && !a.aborted && (!readyType || a.readyType === readyType) && !this._resExecuted.has(i) && !(decl.v20Celerity && a.celerity));
         }
         if (idx >= 0) await this._executeResAction(idx, true);
       }));
@@ -1487,7 +1493,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
               const a = (decl.actions || [])[defIdx];
               idx = (a && a.reload && a.attackId === attackId && !a.aborted) ? defIdx : -1;
             } else {
-              idx = (decl.actions || []).findIndex((a, i) => a.reload && a.attackId === attackId && !a.aborted && !this._resExecuted.has(i));
+              idx = (decl.actions || []).findIndex((a, i) => a.reload && a.attackId === attackId && !a.aborted && !this._resExecuted.has(i) && !(decl.v20Celerity && a.celerity));
             }
             if (idx >= 0) {
               await this._executeResAction(idx);
@@ -1904,7 +1910,15 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const cap = budget === null ? (info.rateNum || 1) : budget;
     const avail = Math.min(cap, ammo);
     const canBurst = info.burst && avail >= 3;
-    const canAuto = info.auto && avail >= 2;
+    // V20 full auto empties a full clip in one attack (p. 277)
+    const v20Auto = isV20FullAuto();
+    const item = this.document.items.get(atk.id);
+    const clip = item?.type === 'weapon' ? parseAmmoCapacity(item.system.capacity) : null;
+    const clipFull = clip === null || ammo >= clip;
+    const canAuto = v20Auto ? (info.auto && ammo >= 2 && clipFull) : (info.auto && avail >= 2);
+    if (v20Auto && info.auto && !clipFull && !canBurst) {
+      ui.notifications.info(`${atk.name}: full auto needs a full clip (${ammo} / ${clip}).`);
+    }
     if (!canBurst && !canAuto) return { mode: 'single', rounds: 1 };
 
     const mode = await new Promise(resolve => {
@@ -1918,7 +1932,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       };
       if (canAuto) buttons.auto = {
         icon: '<i class="fas fa-fire"></i>',
-        label: `Full Auto (up to ${avail} rounds, +2 diff)`,
+        label: v20Auto ? `Full Auto (+10 dice, +2 diff, empties all ${ammo} rounds)` : `Full Auto (up to ${avail} rounds, +2 diff)`,
         callback: () => resolve('auto'),
       };
       new Dialog({
@@ -1937,6 +1951,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       return null;
     }
     if (mode === 'burst') return { mode: 'burst', rounds: 3 };
+    if (v20Auto) return { mode: 'auto', rounds: ammo };
 
     if (avail <= 2) return { mode: 'auto', rounds: avail };
     const rounds = await new Promise(resolve => {
@@ -2188,13 +2203,17 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         if (p !== undefined && p < lowestPool) lowestPool = p;
       }
       if (!isFinite(lowestPool)) lowestPool = 0;
-      const celInfo = this._celerityDeclInfo(lowestPool, wp);
+      // V20 Celerity: marked actions roll full pools, the rest split as usual
+      const plan = this._v20DeclPlan();
+      const canCel = isV20Celerity() && celerityLevel(this.document) > 0;
+      const celInfo = plan ? { on: false, budget: plan.regularBudget, cap: null } : this._celerityDeclInfo(lowestPool, wp);
       const totalPool = celInfo.budget;
       const nonHealCount = actions.filter(a => !a.heal).length;
+      const regularCount = actions.filter(a => !a.heal && !(plan && a.celerity)).length;
       // Celerity always uses explicit allocation, even for a single action,
       // so the cap can be respected while distributing the bigger budget
-      const multi = nonHealCount > 1 || (celInfo.on && nonHealCount > 0);
-      const allocated = actions.reduce((sum, a) => sum + (a.alloc || 0), 0);
+      const multi = regularCount > 1 || (celInfo.on && nonHealCount > 0);
+      const allocated = actions.reduce((sum, a) => sum + ((plan && a.celerity) ? 0 : (a.alloc || 0)), 0);
       const remaining = totalPool - allocated;
 
       const actionEntries = actions.map((a, i) => {
@@ -2207,21 +2226,28 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
           name = atk?.name || a.attackId;
         }
         const pool = this._declPoolForAction(a);
-        return { i, name, pool, alloc: a.heal ? 0 : (a.alloc || 1), isHeal: !!a.heal };
+        const isCel = !!(plan && a.celerity && !a.heal);
+        return { i, name, pool, alloc: a.heal ? 0 : (a.alloc || 1), isHeal: !!a.heal, isCel, celDice: isCel ? plan.celAllocs[i] : 0 };
       });
 
       if (actionEntries.length) {
         h += '<div class="decl-section"><label>Declared Actions</label><div class="decl-actions">';
         for (const e of actionEntries) {
-          h += '<div class="decl-action-entry">';
-          h += `<span class="decl-action-name">${e.name}</span>`;
+          h += `<div class="decl-action-entry${e.isCel ? ' celerity-action' : ''}">`;
+          h += `<span class="decl-action-name">${e.isCel ? '<i class="fas fa-bolt"></i> ' : ''}${e.name}</span>`;
           if (e.isHeal) {
             h += '<span class="decl-action-pool" style="font-style:italic;opacity:.7">Reflexive</span>';
+          } else if (e.isCel) {
+            h += `<span class="decl-action-pool">Full pool ${e.celDice}</span>`;
           } else {
             h += `<span class="decl-action-pool">Pool ${e.pool}</span>`;
           }
+          if (canCel && !e.isHeal) {
+            const on = !!actions[e.i]?.celerity;
+            h += `<button type="button" class="decl-remove decl-cel-toggle${on ? ' active' : ''}" data-action="declToggleCelerity" data-index="${e.i}" title="${on ? 'Make this a regular action' : 'Make this a Celerity extra action (1 blood, full pool, end of turn)'}" style="${on ? 'color:var(--vtm-gold,#c9a959);' : 'opacity:.55;'}"><i class="fas fa-bolt"></i></button>`;
+          }
           h += `<button type="button" class="decl-remove" data-action="declRemoveAction" data-index="${e.i}"><i class="fas fa-times"></i></button>`;
-          if (multi && !e.isHeal) {
+          if (multi && !e.isHeal && !e.isCel) {
             h += `<div class="decl-slider-row">
               <input type="range" class="decl-alloc-slider" name="alloc-${e.i}" value="${e.alloc}" min="0" max="${totalPool}" step="1" />
               <span class="decl-slider-val">${e.alloc}</span>
@@ -2243,6 +2269,14 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         if (remaining > 0) h += ` (<b>${remaining}</b> unspent)`;
         else if (overBudget) h += ` <span class="over-budget">(${Math.abs(remaining)} over!)</span>`;
         h += '</div>';
+      }
+      if (plan) {
+        const n = plan.celCount;
+        h += `<div class="decl-split-info celerity-cap-info"><i class="fas fa-bolt"></i> Celerity: <b>${n}</b> extra action${n > 1 ? 's' : ''}, <b>${n}</b> blood on confirm. Full pool each, resolved at the end of the turn. Dexterity and initiative -${n}.</div>`;
+      } else if (canCel && nonHealCount > 1) {
+        h += `<div class="decl-split-info celerity-cap-info"><i class="fas fa-bolt"></i> Mark an action with the bolt to make it a Celerity extra action: 1 blood each, up to ${celerityLevel(this.document)}.</div>`;
+      } else if (canCel && nonHealCount === 1) {
+        h += '<div class="decl-split-info celerity-cap-info"><i class="fas fa-bolt"></i> Celerity extra actions: add another action, then mark it with the bolt.</div>';
       }
       if (celInfo.on) {
         h += nonHealCount > 0
@@ -2353,14 +2387,18 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         const a = actions[defIdx];
         let name = a?.text || 'Action';
         if (a?.attackId && !a?.text) name = this._getAttackById(a.attackId)?.name || name;
-        h += `<div class="res-phase-banner celerity-slot"><i class="fas fa-wind"></i> Deferred action resolves now (initiative ${dr?.init})</div>`;
+        h += dr?.endOfTurn
+          ? '<div class="res-phase-banner celerity-slot"><i class="fas fa-bolt"></i> Celerity action resolves now (end of turn)</div>'
+          : `<div class="res-phase-banner celerity-slot"><i class="fas fa-wind"></i> Deferred action resolves now (initiative ${dr?.init})</div>`;
         h += '<div class="res-actions">';
         h += '<div class="res-action-entry">';
         h += `<span class="res-action-name">${name} [${a?.alloc || 1}d]</span>`;
         h += `<button type="button" data-action="resExecute" data-index="${defIdx}" class="res-roll-btn"><i class="fas fa-dice-d20"></i> Resolve</button>`;
         h += '</div></div>';
         h += '<div class="res-buttons">';
-        h += `<button type="button" data-action="resDeferDelay" data-index="${defIdx}" class="res-btn delay" title="Bank this slot, jump back in any time with Act Now"><i class="fas fa-pause"></i> Delay</button>`;
+        h += dr?.endOfTurn
+          ? `<button type="button" data-action="resDeferSkip" data-index="${defIdx}" class="res-btn yield" title="Give up this Celerity action"><i class="fas fa-forward"></i> Skip</button>`
+          : `<button type="button" data-action="resDeferDelay" data-index="${defIdx}" class="res-btn delay" title="Bank this slot, jump back in any time with Act Now"><i class="fas fa-pause"></i> Delay</button>`;
         h += '</div>';
         h += defBlock();
         h += '</div>';
@@ -2386,7 +2424,11 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       const pendingDef = (this._resCombatant.getFlag('vtm-v20', 'deferred') || []).filter(e => !this._resExecuted.has(e.idx));
       if (pendingDef.length) {
         const banked = pendingDef.filter(e => e.delayed);
-        const auto = pendingDef.filter(e => !e.delayed);
+        const eot = pendingDef.filter(e => e.endOfTurn);
+        const auto = pendingDef.filter(e => !e.delayed && !e.endOfTurn);
+        if (eot.length) {
+          h += `<div class="decl-split-info celerity-cap-info"><i class="fas fa-bolt"></i> ${eot.length} Celerity action${eot.length > 1 ? 's' : ''} at the end of the turn</div>`;
+        }
         if (auto.length) {
           h += `<div class="decl-split-info celerity-cap-info"><i class="fas fa-wind"></i> ${auto.length} deferred action${auto.length > 1 ? 's' : ''} pending (initiative ${auto.map(e => e.init).join(', ')})</div>`;
         }
@@ -2408,7 +2450,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       .map((a, i) => (a.heal && !a.aborted) ? { i, name: a.text || 'Heal', amount: a.heal, done: this._resExecuted.has(i) } : null)
       .filter(Boolean);
     const customs = actions
-      .map((a, i) => (!a.attackId && !a.defense && !a.heal && !a.aborted) ? { i, name: a.text || 'Custom Action', done: this._resExecuted.has(i) } : null)
+      .map((a, i) => (!a.attackId && !a.defense && !a.heal && !a.aborted) ? { i, name: `${(decl.v20Celerity && a.celerity) ? '<i class="fas fa-bolt"></i> ' : ''}${a.text || 'Custom Action'}`, done: this._resExecuted.has(i) } : null)
       .filter(Boolean);
     const reloads = actions
       .map((a, i) => (a.reload && !a.aborted) ? { i, name: a.text || 'Reload', done: this._resExecuted.has(i) } : null)
@@ -2416,9 +2458,11 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
     // Celerity cap: actions that can't fit in the turn defer instead of block
     const cap = decl.celerityCap;
-    const capLeft = cap != null ? Math.max(cap - spent, 0) : null;
+    const v20 = !!decl.v20Celerity;
+    const capSpent = v20 ? this._resRegularSpent(decl) : spent;
+    const capLeft = cap != null ? Math.max(cap - capSpent, 0) : null;
     const isBlocked = (a, i) => cap != null && !a.defense && !a.heal && !a.aborted
-      && !this._resExecuted.has(i) && (a.alloc || 1) > capLeft;
+      && !this._resExecuted.has(i) && ((v20 && a.celerity) || (a.alloc || 1) > capLeft);
     const blocked = actions.map((a, i) => isBlocked(a, i) ? i : null).filter(i => i !== null);
     const allDone = actions.every((a, i) => a.defense || a.aborted || this._resExecuted.has(i) || blocked.includes(i));
 
@@ -2426,9 +2470,19 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     h += finalCall
       ? '<div class="res-phase-banner celerity-slot"><i class="fas fa-hourglass-end"></i> Final call: act now, unspent actions are lost when you end your turn</div>'
       : '<div class="res-phase-banner"><i class="fas fa-fist-raised"></i> Resolution Phase</div>';
-    h += `<div class="res-pool-info">Dice Pool: <b>${remaining}</b> / ${total}${cap != null ? ` | Turn cap: <b>${capLeft}</b> / ${cap}` : ''}</div>`;
+    h += v20
+      ? `<div class="res-pool-info">Regular dice: <b>${capLeft}</b> / ${cap}</div>`
+      : `<div class="res-pool-info">Dice Pool: <b>${remaining}</b> / ${total}${cap != null ? ` | Turn cap: <b>${capLeft}</b> / ${cap}` : ''}</div>`;
 
-    if (blocked.length) {
+    if (blocked.length && v20) {
+      const names = blocked.map(idx => {
+        const a = actions[idx];
+        let name = a.text || 'Action';
+        if (a.attackId && !a.text) name = this._getAttackById(a.attackId)?.name || name;
+        return a.celerity ? `${name} [${a.alloc}d]` : `${name} (over budget, lost)`;
+      }).join(', ');
+      h += `<div class="decl-split-info celerity-cap-info"><i class="fas fa-bolt"></i> At the end of the turn: ${names}</div>`;
+    } else if (blocked.length) {
       const myInit = this._resCombatant?.getFlag('vtm-v20', 'effInit')
         ?? this._resCombatant?.initiative ?? 0;
       const preview = blocked.map((idx, n) => {
@@ -3204,6 +3258,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const combatant = this._declCombatant;
     const combat = this._declCombat;
 
+    if (this.document.getFlag('vtm-v20', USED_FLAG)) await this.document.unsetFlag('vtm-v20', USED_FLAG);
     await combatant.setFlag('vtm-v20', 'declaration', {
       text: 'No action (timed out)',
       actions: [{ attackId: null, text: 'No action', alloc: 0 }],
@@ -3263,7 +3318,8 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       if (p < lowestPool) lowestPool = p;
     }
     if (!isFinite(lowestPool)) lowestPool = 0;
-    const celInfo = this._celerityDeclInfo(lowestPool, wp);
+    const plan = this._v20DeclPlan();
+    const celInfo = plan ? { on: false, budget: plan.regularBudget, cap: null } : this._celerityDeclInfo(lowestPool, wp);
     const totalPool = celInfo.budget;
 
     const update = () => {
@@ -3301,11 +3357,55 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     });
   }
 
+  // V20 Celerity plan for the current declaration, or null when the world
+  // uses DAV20 or no action is marked as a Celerity extra action
+  _v20DeclPlan(actions = this._declActions || []) {
+    if (!isV20Celerity()) return null;
+    if (!actions.some(a => a.celerity && !a.heal)) return null;
+    const wp = this.document.system.woundPenalty || 0;
+    return v20Plan({ actions, poolFor: a => this._declPoolForAction(a), wp });
+  }
+
+  // Keep the marked Celerity actions legal (rating, blood, one regular action
+  // left) and mirror their count onto the actor, so every Dexterity pool
+  // drops the used dots
+  async _syncCelerityUsed() {
+    if (!isV20Celerity()) return;
+    const actions = this._declActions || [];
+    const cel = celerityLevel(this.document);
+    const blood = this.document.system.blood?.value || 0;
+    const nonHeal = actions.filter(a => !a.heal).length;
+    const limit = celerityLimit({ cel, blood, nonHealActions: nonHeal });
+    let marked = actions.filter(a => a.celerity && !a.heal);
+    while (marked.length > limit) {
+      const a = marked.pop();
+      delete a.celerity;
+      a.alloc = 1;
+    }
+    const n = marked.length;
+    const cur = this.document.getFlag('vtm-v20', USED_FLAG) || 0;
+    if (n === cur) return;
+    if (n) await this.document.setFlag('vtm-v20', USED_FLAG, n);
+    else await this.document.unsetFlag('vtm-v20', USED_FLAG);
+  }
+
+  // Dice spent from the regular (split) budget only, for V20 Celerity turns
+  _resRegularSpent(decl) {
+    const c = this._resCombatant;
+    const act = { ...(c?.getFlag('vtm-v20', 'actSpent') || {}) };
+    for (const [k, v] of this._resSpent || []) act[k] = Math.max(v, act[k] || 0);
+    return regularSpent({ actSpent: act, defSpent: c?.getFlag('vtm-v20', 'defSpent') || {}, actions: decl.actions || [] });
+  }
+
+  static #celIndices(decl) {
+    return new Set((decl.actions || []).map((a, i) => (a.celerity && !a.heal) ? i : null).filter(i => i !== null));
+  }
+
   // Celerity Extra Actions: budget = pool + floor(pool/2) per dot, cap = pool
   // + dots. Both take wounds. Pools are already stripped of the Dex passive
   // while the flag is on, so lowestPool arrives here pre-stripped.
   _celerityDeclInfo(lowestPool, wp) {
-    const on = !!this.document.getFlag('vtm-v20', 'celerityActions');
+    const on = !isV20Celerity() && !!this.document.getFlag('vtm-v20', 'celerityActions');
     if (!on) return { on: false, budget: Math.max(lowestPool + wp, 1), cap: null };
     const cel = celerityLevel(this.document);
     const bonus = Math.floor(lowestPool / 2) * cel;
@@ -3369,6 +3469,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       this._declActions = [];
       this._declCapturing = false;
       game.vtm._captureAction = null;
+      this._syncCelerityUsed();
     }
     this.render();
   }
@@ -3398,6 +3499,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       const idx = this._declActions.findLastIndex(a => a.attackId === attackId && !a.reload);
       if (idx >= 0) this._declActions.splice(idx, 1);
     }
+    this._syncCelerityUsed();
     this.render();
   }
 
@@ -3406,6 +3508,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const attackId = target.dataset.attackId;
     const idx = this._declActions.findLastIndex(a => a.attackId === attackId && a.reload);
     if (idx >= 0) this._declActions.splice(idx, 1);
+    this._syncCelerityUsed();
     this.render();
   }
 
@@ -3440,8 +3543,37 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const idx = parseInt(target.dataset.index);
     if (!isNaN(idx)) {
       this._declActions.splice(idx, 1);
+      this._syncCelerityUsed();
       this.render();
     }
+  }
+
+  // V20 Celerity: mark or unmark a declared action as an extra action
+  static async #onDeclToggleCelerity(ev, target) {
+    if (!isV20Celerity() || this._declFullDefense) return;
+    this._saveAllocations();
+    const idx = parseInt(target.dataset.index);
+    const a = this._declActions[idx];
+    if (!a || a.heal) return;
+    if (!a.celerity) {
+      const cel = celerityLevel(this.document);
+      const blood = this.document.system.blood?.value || 0;
+      const nonHeal = this._declActions.filter(x => !x.heal).length;
+      const used = this._declActions.filter(x => x.celerity && !x.heal).length;
+      if (used >= celerityLimit({ cel, blood, nonHealActions: nonHeal })) {
+        const why = used >= cel ? `Celerity ${cel} allows ${cel} extra action${cel > 1 ? 's' : ''}`
+          : used >= blood ? `not enough blood (${blood})`
+          : 'one action must stay the regular action, so add another action first';
+        ui.notifications.warn(`Can't mark another Celerity action: ${why}.`);
+        return;
+      }
+      a.celerity = true;
+    } else {
+      delete a.celerity;
+      a.alloc = 1;
+    }
+    await this._syncCelerityUsed();
+    this.render();
   }
 
   static async #onDeclConfirm() {
@@ -3461,11 +3593,25 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const wp = sys.woundPenalty || 0;
     const fullDef = this._declFullDefense;
 
+    await this._syncCelerityUsed();
+    const plan = fullDef ? null : this._v20DeclPlan();
+
     // Block confirm if over budget (heal is reflexive, doesn't count).
     // Celerity validates even a single action, its alloc is cap-bound.
     const nonHealActions = this._declActions.filter(a => !a.heal);
-    const celerityOn = !!this.document.getFlag('vtm-v20', 'celerityActions');
-    if (!fullDef && (nonHealActions.length > 1 || (celerityOn && nonHealActions.length > 0))) {
+    const celerityOn = !isV20Celerity() && !!this.document.getFlag('vtm-v20', 'celerityActions');
+    if (plan) {
+      const regAlloc = this._declActions.reduce((s, a) => s + ((a.heal || a.celerity) ? 0 : (a.alloc || 0)), 0);
+      if (plan.regularCount > 1 && regAlloc > plan.regularBudget) {
+        ui.notifications.warn(`You've allocated ${regAlloc} dice to regular actions but only have ${plan.regularBudget}. Remove ${regAlloc - plan.regularBudget} before confirming.`);
+        return;
+      }
+      const blood = sys.blood?.value || 0;
+      if (plan.celCount > blood) {
+        ui.notifications.warn(`${plan.celCount} Celerity action${plan.celCount > 1 ? 's' : ''} need ${plan.celCount} blood; ${actor.name} has ${blood}.`);
+        return;
+      }
+    } else if (!fullDef && (nonHealActions.length > 1 || (celerityOn && nonHealActions.length > 0))) {
       let lowestCheck = Infinity;
       for (const a of nonHealActions) {
         const p = this._declPoolForAction(a);
@@ -3504,7 +3650,12 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     let totalPool = 0;
     let basePool = 0;
     let celerityCap = null;
-    if (!fullDef) {
+    if (plan) {
+      applyV20Plan(this._declActions, plan);
+      basePool = plan.basePool;
+      totalPool = plan.totalPool;
+      celerityCap = plan.regularBudget;
+    } else if (!fullDef) {
       let lowestPool = Infinity;
       for (const a of this._declActions) {
         const p = this._declPoolForAction(a);
@@ -3532,9 +3683,21 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       totalPool,
       basePool,
       celerityCap,
+      v20Celerity: plan ? { count: plan.celCount, regular: plan.regularBudget } : null,
       diceAllocations: [],
       resolved: false,
     });
+
+    // V20 Celerity: 1 blood per extra action, past the per-turn limit (p. 142)
+    if (plan?.celCount) {
+      const n = plan.celCount;
+      await actor.update({ 'system.blood.value': Math.max((sys.blood?.value || 0) - n, 0) });
+      await ChatMessage.create({
+        content: `<div class="vtm-roll"><div class="roll-meta"><i class="fas fa-bolt"></i> ${combatant.name} spends ${n} blood: ${n} Celerity extra action${n > 1 ? 's' : ''} at the end of the turn.</div></div>`,
+        speaker: ChatMessage.getSpeaker({ actor }),
+        style: CONST.CHAT_MESSAGE_STYLES.OTHER,
+      });
+    }
 
     const intent = text || (fullDef ? 'Entire Turn Defense' : 'No declaration');
     await ChatMessage.create({
@@ -3582,6 +3745,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       await this._promptReallocation(combatant, decl0, decl0.totalPool || 0, decl0.celerityCap ?? null, {
         reason: 'abort',
         oldTotal: pendingRealloc.from ?? decl0.totalPool,
+        ...(decl0.v20Celerity ? { skip: VampireSheet.#celIndices(decl0), oldRegular: pendingRealloc.fromRegular ?? decl0.celerityCap } : {}),
       });
       return;
     }
@@ -3590,7 +3754,37 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     // rebuild the pool the same way the declaration did, Celerity included,
     // or the bonus dice read as a phantom wound change.
     const decl = combatant.getFlag('vtm-v20', 'declaration') || {};
-    if (!decl.fullDefense && decl.basePool !== undefined) {
+    if (!decl.fullDefense && decl.basePool !== undefined && decl.v20Celerity) {
+      // V20 Celerity: each extra action keeps a full pool at the new wound
+      // level, only the regular split is redistributed
+      const wp = this.document.system.woundPenalty || 0;
+      const actions = (decl.actions || []).map(a => ({ ...a }));
+      const oldRegular = decl.v20Celerity.regular ?? decl.celerityCap;
+      const newRegular = Math.max(decl.basePool + wp, 1);
+      let changed = newRegular !== oldRegular;
+      let celTotal = combatant.getFlag('vtm-v20', 'defSpent')?.abortCel || 0;
+      actions.forEach((a, i) => {
+        if (!a.celerity || a.heal || a.aborted) return;
+        if (!this._resExecuted.has(i)) {
+          const dice = Math.max((this._declPoolForAction(a) ?? 0) + wp, 1);
+          if (dice !== a.alloc) { a.alloc = dice; changed = true; }
+        }
+        celTotal += a.alloc || 0;
+      });
+      if (changed) {
+        const newTotal = newRegular + celTotal;
+        const d2 = { ...decl, actions, v20Celerity: { ...decl.v20Celerity, regular: newRegular } };
+        if (newRegular !== oldRegular) {
+          await this._promptReallocation(combatant, d2, newTotal, newRegular, {
+            skip: VampireSheet.#celIndices(d2), oldRegular, oldTotal: decl.totalPool,
+          });
+        } else {
+          await combatant.setFlag('vtm-v20', 'declaration', { ...d2, totalPool: newTotal, celerityCap: newRegular });
+          this.render(true);
+        }
+        return;
+      }
+    } else if (!decl.fullDefense && decl.basePool !== undefined) {
       const wp = this.document.system.woundPenalty || 0;
       const celOn = decl.celerityCap != null;
       const cel = celOn ? celerityLevel(this.document) : 0;
@@ -3610,11 +3804,15 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const actions = decl.actions || [];
     // After an abort decl.totalPool is already the new value, so the caller
     // passes the pre-abort pool along
-    const oldTotal = opts.oldTotal ?? decl.totalPool;
-    const diff = oldTotal - newTotal;
+    const skip = opts.skip || null;
+    // V20 Celerity: only the regular split is redistributed; extra actions
+    // keep their full pools and are shown for reference
+    const oldTotal = skip ? (opts.oldRegular ?? newCap) : (opts.oldTotal ?? decl.totalPool);
+    const shownNew = skip ? newCap : newTotal;
+    const diff = oldTotal - shownNew;
 
-    const lockedDice = this._resSpentTotal();
-    const budget = Math.max(newTotal - lockedDice, 0);
+    const lockedDice = skip ? this._resRegularSpent(decl) : this._resSpentTotal();
+    const budget = Math.max(shownNew - lockedDice, 0);
 
     const entries = actions.map((a, i) => {
       let name = a.text || 'Action';
@@ -3625,10 +3823,10 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       }
       const executed = this._resExecuted.has(i) || !!a.aborted;
       const spent = this._resSpent.get(i) || 0;
-      return { i, name, alloc: a.alloc || 1, executed, spent };
+      return { i, name, alloc: a.alloc || 1, executed, spent, cel: !!skip?.has(i) };
     });
 
-    let freeEntries = entries.filter(e => !e.executed);
+    let freeEntries = entries.filter(e => !e.executed && !e.cel);
     const abortedSet = new Set();
 
     // Not enough dice for every remaining action to have at least 1
@@ -3719,7 +3917,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (freeEntries.length === 0) {
       const updated = actions.map(a => ({ ...a }));
       for (const idx of abortedSet) if (updated[idx]) updated[idx].alloc = 0;
-      await combatant.setFlag('vtm-v20', 'declaration', { ...decl, totalPool: newTotal, celerityCap: newCap, actions: updated });
+      await combatant.setFlag('vtm-v20', 'declaration', { ...decl, totalPool: newTotal, celerityCap: newCap, actions: updated, ...(decl.v20Celerity ? { v20Celerity: { ...decl.v20Celerity, regular: newCap } } : {}) });
       this._tab = 'combat';
       this.render(true);
       return;
@@ -3727,7 +3925,10 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
     let inputsHtml = '';
     for (const e of entries) {
-      if (e.executed || abortedSet.has(e.i)) {
+      if (e.cel && !e.executed) {
+        inputsHtml += `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;opacity:0.7;">
+          <span><i class="fas fa-bolt"></i> ${e.name}</span><span>${e.alloc}d (Celerity, full pool)</span></div>`;
+      } else if (e.executed || abortedSet.has(e.i)) {
         const label = abortedSet.has(e.i) ? 'Dropped' : `${e.spent}d (used)`;
         inputsHtml += `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;opacity:0.5;">
           <span>${e.name}</span><span>${label}</span></div>`;
@@ -3744,9 +3945,9 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         title: `${this.document.name}: Reallocate Dice`,
         content: `<div style="margin:6px 0;color:#ddd;">
           <p>${opts.reason === 'abort' ? 'Aborted to defense!' : 'Wound penalty changed!'} Pool ${
-            diff > 0 ? `reduced from <b>${oldTotal}</b> to <b>${newTotal}</b> (-${diff})`
-            : diff < 0 ? `increased from <b>${oldTotal}</b> to <b>${newTotal}</b> (+${-diff})`
-            : `recalculated to <b>${newTotal}</b>`}.</p>
+            diff > 0 ? `reduced from <b>${oldTotal}</b> to <b>${shownNew}</b> (-${diff})`
+            : diff < 0 ? `increased from <b>${oldTotal}</b> to <b>${shownNew}</b> (+${-diff})`
+            : `recalculated to <b>${shownNew}</b>`}.</p>
           ${lockedDice ? `<p>Already spent on executed actions: <b>${lockedDice}</b></p>` : ''}
           <p>Redistribute <b>${budget}</b> dice among your remaining actions:</p>
           <div style="margin-top:8px;">${inputsHtml}</div>
@@ -3801,6 +4002,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       totalPool: newTotal,
       celerityCap: newCap,
       actions: updated,
+      ...(decl.v20Celerity ? { v20Celerity: { ...decl.v20Celerity, regular: newCap } } : {}),
     });
 
     this._tab = 'combat';
@@ -3814,7 +4016,10 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       this._resCombatant = combatant;
     }
     this._tab = 'combat';
-    ui.notifications.info(`${combatant.name}: deferred action resolves now (initiative ${init}).`);
+    const eot = !!combat.getFlag('vtm-v20', 'deferredResolver')?.endOfTurn;
+    ui.notifications.info(eot
+      ? `${combatant.name}: Celerity action resolves now (end of turn).`
+      : `${combatant.name}: deferred action resolves now (initiative ${init}).`);
     this.render();
   }
 
@@ -3899,7 +4104,11 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     // slots themselves bypass the cap, their dice were already priced in.
     const cap = decl.celerityCap;
     if (cap != null && !isDeferredSlot && !action.heal && !action.defense) {
-      const capLeft = cap - spent;
+      if (decl.v20Celerity && action.celerity) {
+        ui.notifications.info('Celerity extra action: it resolves at the end of the turn, after End Turn.');
+        return;
+      }
+      const capLeft = cap - (decl.v20Celerity ? this._resRegularSpent(decl) : spent);
       if (multiAction) {
         if (poolForAction > capLeft) {
           ui.notifications.info('Over the turn cap. This action will resolve as a deferred slot after you end your turn.');
@@ -4112,6 +4321,13 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
                 ui.notifications.warn(`${item.name}: not enough ammunition for automatic fire (${current} left).`);
                 return;
               }
+              if (action.fireMode === 'auto' && isV20FullAuto()) {
+                if (current < capacity) {
+                  ui.notifications.warn(`${item.name}: full auto needs a full clip (${current} / ${capacity}).`);
+                  return;
+                }
+                rounds = current;
+              }
               rounds = Math.min(rounds, current);
             }
             if (action.fireMode) {
@@ -4157,7 +4373,23 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
     // Cap-blocked actions become deferred slots at descending initiative
     const decl = cb.getFlag('vtm-v20', 'declaration') || {};
-    if (decl.celerityCap != null) {
+    if (decl.v20Celerity) {
+      // V20 Celerity: extra actions wait for the end of the turn (p. 271)
+      const left = (decl.actions || [])
+        .map((a, i) => (a.celerity && !a.defense && !a.heal && !a.aborted && !this._resExecuted.has(i)) ? i : null)
+        .filter(i => i !== null);
+      if (left.length) {
+        let myInit = cb.getFlag('vtm-v20', 'effInit') ?? cb.initiative ?? 0;
+        if (myInit < -5000) myInit += 10000; // undo a Yield's push to the bottom
+        const entries = left.map(idx => ({ idx, init: myInit, endOfTurn: true }));
+        await cb.setFlag('vtm-v20', 'deferred', entries);
+        await ChatMessage.create({
+          content: `<div class="vtm-roll"><div class="roll-info" style="padding:6px 0"><span class="roll-actor">${cb.name}</span></div><div class="roll-meta"><i class="fas fa-bolt"></i> Celerity: ${entries.length} extra action${entries.length > 1 ? 's' : ''} at the end of the turn.</div></div>`,
+          speaker: ChatMessage.getSpeaker({ actor: this.document }),
+          style: CONST.CHAT_MESSAGE_STYLES.OTHER,
+        });
+      }
+    } else if (decl.celerityCap != null) {
       const blocked = (decl.actions || [])
         .map((a, i) => (!a.defense && !a.heal && !this._resExecuted.has(i)) ? i : null)
         .filter(i => i !== null);
@@ -4230,6 +4462,19 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (!entry) return;
     entry.delayed = true;
     await this._resCombatant.setFlag('vtm-v20', 'deferred', entries);
+    this.render();
+    await VampireSheet._gmAdvance('advanceResolution', this._resCombat);
+  }
+
+  // Give up an end-of-turn Celerity action
+  static async #onResDeferSkip(ev, target) {
+    if (!this._resCombat || !this._resCombatant) return;
+    const idx = parseInt(target.dataset.index);
+    const dr = this._resCombat.getFlag('vtm-v20', 'deferredResolver');
+    if (!dr || dr.combatantId !== this._resCombatant.id || dr.idx !== idx) return;
+    const list = (this._resCombatant.getFlag('vtm-v20', 'deferred') || []).filter(e => e.idx !== idx);
+    await this._resCombatant.setFlag('vtm-v20', 'deferred', list.length ? list : null);
+    this._resExecuted.add(idx);
     this.render();
     await VampireSheet._gmAdvance('advanceResolution', this._resCombat);
   }
@@ -4809,20 +5054,24 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     const burstOn = !!actor.getFlag('vtm-v20', 'celerityBurst');
     const actionsOn = !!actor.getFlag('vtm-v20', 'celerityActions');
 
+    // V20 Celerity buys extra actions from the Declaration panel instead
+    const v20 = isV20Celerity();
     const choice = await new Promise(resolve => {
+      const buttons = {
+        burst: {
+          label: burstOn ? 'Deactivate Movement Burst' : `Movement Burst: speed x${mult}`,
+          callback: () => resolve('burst'),
+        },
+      };
+      if (!v20 || actionsOn) buttons.actions = {
+        label: actionsOn ? 'Deactivate Speed Burst' : `Speed Burst: +${cel} half-pools of dice`,
+        callback: () => resolve('actions'),
+      };
+      const note = v20 ? '<p style="margin:4px 0;color:#aaa;font-size:11px;">Extra actions: mark them with the bolt in the Declaration panel (1 blood each).</p>' : '';
       new Dialog({
         title: 'Celerity',
-        content: '<p style="margin:8px 0;color:#ddd;">Spend 1 Blood point to Activate:</p>',
-        buttons: {
-          burst: {
-            label: burstOn ? 'Deactivate Movement Burst' : `Movement Burst: speed x${mult}`,
-            callback: () => resolve('burst'),
-          },
-          actions: {
-            label: actionsOn ? 'Deactivate Speed Burst' : `Speed Burst: +${cel} half-pools of dice`,
-            callback: () => resolve('actions'),
-          },
-        },
+        content: `<p style="margin:8px 0;color:#ddd;">Spend 1 Blood point to Activate:</p>${note}`,
+        buttons,
         close: () => resolve(null),
       }, { classes: ['vtm-v20', 'dialog'], width: 420 }).render(true);
     });

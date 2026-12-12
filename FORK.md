@@ -1,6 +1,6 @@
 # Ghouls fork of Foundry-VTM-V20
 
-A fork of [The Final Artificer's Foundry-VTM-V20](https://github.com/The-Final-Artificer/Foundry-VTM-V20) (MIT), based on upstream **v1.1.5**. It adds two things:
+A fork of [The Final Artificer's Foundry-VTM-V20](https://github.com/The-Final-Artificer/Foundry-VTM-V20) (MIT), based on upstream **v1.1.5**. It adds three things:
 
 ## 1. Ghoul / Revenant actor type
 
@@ -34,6 +34,27 @@ There's a world setting, **"Path virtues start one dot lower"**, on by default.
 
   The virtue labels stay in sync with the chosen Path. Moving from one Path to another changes nothing if the labels stay the same.
 
+## 3. V20 Celerity and full auto (world settings)
+
+Two world settings. Both default to the upstream behaviour.
+
+**Celerity rules: V20** follows V20 p. 142 and p. 271:
+
+- In the Declaration panel, a character with Celerity gets a **bolt** button on each declared action. A bolted action is a Celerity extra action.
+- You can bolt up to your Celerity rating, limited by your blood. At least one action must stay regular.
+- Each Celerity action rolls a **full pool**. It has no slider and can't be split. The regular actions split their smallest pool as usual.
+- Each dot used stops adding a Dexterity die for the turn. This comes from the actor flag `vtm-v20.celerityUsed`, which `effectiveTraitValue` reads. Each dot used also stops adding to initiative: initiative drops when declarations end, and the tracker re-sorts before Resolution.
+- Confirming takes **1 blood per Celerity action**, even past the per-turn blood limit.
+- In Resolution, Celerity actions wait until after **End Turn**. Once every regular action is done (including delayed and yielded characters), they resolve highest initiative first. Each slot can be **Resolved** or **Skipped**.
+- A Celerity Dodge, Block or Parry is used from the Defend prompt whenever an attack comes in, with a full pool.
+- Aborting works on either the regular actions (which are re-split) or one Celerity action (which becomes a full-pool defense). The Willpower roll or spend is the same.
+- If the wound penalty changes mid-round, every Celerity pool is recomputed and only the regular split is offered for reallocation.
+- Speed Burst is hidden in this mode. Movement Burst stays.
+
+**Full auto rules: V20** follows V20 p. 277: +10 dice at +2 difficulty. It needs a full clip and fires every round in it.
+
+Logic lives in `module/celerity-v20.mjs`. Its pure helpers have tests: `node --test tests/celerity-v20.test.mjs`.
+
 ## Changed files
 
 | File | Change |
@@ -48,6 +69,13 @@ There's a world setting, **"Path virtues start one dot lower"**, on by default.
 | `lang/en.json` | Ghoul registration |
 | `templates/vampire-sheet.hbs` | Ghoul header and status blocks |
 | `module/chargen.mjs` | Path virtue base |
+| `module/celerity-v20.mjs` | New: V20 Celerity / full auto settings and rules |
+| `tests/celerity-v20.test.mjs` | New: tests for the rules helpers |
+| `module/discipline-effects.mjs` | Dexterity bonus by Celerity mode |
+| `module/vampire-sheet.mjs` | Celerity bolt, V20 confirm, end-of-turn slots, realloc, full auto prompt |
+| `module/combat.mjs` | V20 abort paths, full auto bonus, Celerity labels |
+| `module/initiative.mjs` | Initiative correction, end-of-turn slot order, flag cleanup |
+| `vtm-v20.mjs` | Setting registration |
 | `system.json` | Fork manifest |
 
 ## Merging upstream

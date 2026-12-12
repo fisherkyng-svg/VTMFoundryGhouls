@@ -1,5 +1,6 @@
 // Combat resolution: attack rolls, defense choices, damage + soak, auto-apply
 import { showDice, isEncumbered, promptRollAdjust, unbalancedPenalty } from './dice.mjs';
+import { isV20FullAuto, fullAutoBonus, regularSpent } from './celerity-v20.mjs';
 import {
   statusIconVisibility,
   BLINDED_STATUS_ID,
@@ -553,7 +554,7 @@ export async function rollAttack(attacker, atk, options = {}) {
   // the flank bonus: no Celerity cap, no pool split.
   const fireMode = atk.isRanged ? (options.fireMode || null) : null;
   const fireRounds = fireMode === 'auto' ? Math.max(options.fireRounds || 2, 2) : fireMode === 'burst' ? 3 : 0;
-  const fireBonus = fireMode === 'auto' ? Math.round(fireRounds / 2) : fireMode === 'burst' ? 2 : 0;
+  const fireBonus = fireMode === 'auto' ? fullAutoBonus({ v20: isV20FullAuto(), rounds: fireRounds }) : fireMode === 'burst' ? 2 : 0;
   const fireDiff = fireMode === 'auto' ? 2 : fireMode === 'burst' ? 1 : 0;
   if (fireMode) {
     const tag = fireMode === 'auto' ? `Full Auto, ${fireRounds} rounds` : 'Three-Round Burst';
@@ -799,6 +800,44 @@ function resSpentTotal(combatant, sheet) {
   return sum;
 }
 
+// actSpent from the synced mirror, merged with fresher local state
+function mergedActSpent(combatant, sheet) {
+  const act = { ...(combatant?.getFlag('vtm-v20', 'actSpent') || {}) };
+  if (sheet?._resSpent) for (const [k, v] of sheet._resSpent) act[k] = Math.max(v, act[k] || 0);
+  return act;
+}
+
+// V20 Celerity abort: one extra action becomes a defense with a full pool.
+// Willpower is already paid. The regular split is untouched.
+async function abortCelerityAction(defender, combatant, types, sel, decl) {
+  const idx = sel.idxs[0];
+  const actions = (decl.actions || []).map(a => ({ ...a }));
+  const old = actions[idx];
+  const oldAlloc = old?.alloc || 0;
+  if (old) { old.aborted = true; old.alloc = 0; }
+  const man = types[sel.man];
+  const wp = defender.system.woundPenalty || 0;
+  const dice = Math.max(effectiveTraitValue(defender, `attributes.${man.attr}`) + (defender.system.abilities?.[man.skill] || 0) + wp, 1);
+  if (combatant) {
+    const ledger = { ...(combatant.getFlag('vtm-v20', 'defSpent') || {}) };
+    ledger.abortCel = (ledger.abortCel || 0) + dice;
+    const deferred = (combatant.getFlag('vtm-v20', 'deferred') || []).filter(e => e.idx !== idx);
+    await combatant.update({
+      'flags.vtm-v20.declaration': { ...decl, actions, totalPool: Math.max((decl.totalPool || 0) - oldAlloc + dice, 0) },
+      'flags.vtm-v20.defSpent': ledger,
+      'flags.vtm-v20.deferred': deferred.length ? deferred : null,
+    });
+  }
+  let name = old?.text || 'Celerity action';
+  if (old?.attackId && !old.text && defender.sheet?._getAttackById) name = defender.sheet._getAttackById(old.attackId)?.name || name;
+  await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ actor: defender }),
+    content: `<div class="vtm-roll"><div class="roll-meta"><i class="fas fa-bolt"></i> ${defender.name} aborts the Celerity action ${name}: ${dice} dice to ${man.label} (full pool).</div></div>`,
+    style: CONST.CHAT_MESSAGE_STYLES.OTHER,
+  });
+  return { choice: sel.man, pool: dice };
+}
+
 // Abort as a re-plan: give up one or more declared actions, pay Willpower
 // once, and the turn budget is recalculated as if declared fresh, using the
 // smallest pool among the surviving actions and the chosen maneuver. The
@@ -841,6 +880,14 @@ async function runAbortFlow(defender, combatant, sheet, types, abortables, decl,
     }, { classes: ['vtm-v20', 'dialog'], width: 380 }).render(true);
   });
   if (!sel) return null;
+
+  // V20 Celerity: an extra action aborts on its own, into a full-pool defense
+  const v20 = !!decl.v20Celerity;
+  const celSel = v20 ? sel.idxs.filter(i => decl.actions?.[i]?.celerity) : [];
+  if (celSel.length && (celSel.length > 1 || celSel.length !== sel.idxs.length)) {
+    ui.notifications.warn('Abort either your regular action(s) or one Celerity action, not both.');
+    return null;
+  }
 
   // One Willpower payment per abort, rolled or spent
   const wpChoice = await new Promise(resolve => {
@@ -888,6 +935,8 @@ async function runAbortFlow(defender, combatant, sheet, types, abortables, decl,
     if (wpRes.outcome !== 'success') return 'failed';
   }
 
+  if (celSel.length) return await abortCelerityAction(defender, combatant, types, sel, decl);
+
   // Recalculate the turn as if declared fresh
   const actions = (decl.actions || []).map(a => ({ ...a }));
   const abortedSet = new Set(sel.idxs);
@@ -898,17 +947,27 @@ async function runAbortFlow(defender, combatant, sheet, types, abortables, decl,
 
   const survivors = [];
   actions.forEach((a, i) => {
-    if (!a.aborted && !a.heal && !executed.has(i)) survivors.push(a);
+    // V20 Celerity actions keep their own full pools and stay out of the split
+    if (!a.aborted && !a.heal && !executed.has(i) && !(v20 && a.celerity)) survivors.push(a);
   });
   const pools = survivors.map(a => sheet._declPoolForAction(a)).filter(p => p !== undefined);
   const defPool = effectiveTraitValue(defender, `attributes.${types[sel.man].attr}`)
     + (defender.system.abilities?.[types[sel.man].skill] || 0);
   const lowest = Math.min(defPool, ...pools);
   const wp = defender.system.woundPenalty || 0;
-  const info = sheet._celerityDeclInfo(lowest, wp);
-  const newTotal = info.budget;
-  const spent = resSpentTotal(combatant, sheet);
-  const maxD = Math.max(newTotal - spent - survivors.length, 1);
+  const info = v20 ? { on: false, budget: Math.max(lowest + wp, 1), cap: null } : sheet._celerityDeclInfo(lowest, wp);
+  let newTotal = info.budget;
+  let spent = resSpentTotal(combatant, sheet);
+  let newRegular = null;
+  if (v20) {
+    // Regular budget only; Celerity dice ride on top of the total
+    newRegular = info.budget;
+    spent = regularSpent({ actSpent: mergedActSpent(combatant, sheet), defSpent: combatant?.getFlag('vtm-v20', 'defSpent') || {}, actions });
+    let celTotal = combatant?.getFlag('vtm-v20', 'defSpent')?.abortCel || 0;
+    actions.forEach(a => { if (a.celerity && !a.heal && !a.aborted) celTotal += a.alloc || 0; });
+    newTotal = newRegular + celTotal;
+  }
+  const maxD = Math.max((v20 ? newRegular : newTotal) - spent - survivors.length, 1);
 
   let dice = maxD;
   if (maxD > 1) {
@@ -939,9 +998,13 @@ async function runAbortFlow(defender, combatant, sheet, types, abortables, decl,
     ledger.abort = (ledger.abort || 0) + dice;
     const deferred = (combatant.getFlag('vtm-v20', 'deferred') || []).filter(e => !abortedSet.has(e.idx));
     await combatant.update({
-      'flags.vtm-v20.declaration': { ...decl, actions, totalPool: newTotal, basePool: lowest, celerityCap: info.on ? info.cap : null },
+      'flags.vtm-v20.declaration': v20
+        ? { ...decl, actions, totalPool: newTotal, basePool: lowest, celerityCap: newRegular, v20Celerity: { ...decl.v20Celerity, regular: newRegular } }
+        : { ...decl, actions, totalPool: newTotal, basePool: lowest, celerityCap: info.on ? info.cap : null },
       'flags.vtm-v20.defSpent': ledger,
-      'flags.vtm-v20.reallocPending': survivors.length > 0 ? { from: decl.totalPool || 0 } : false,
+      'flags.vtm-v20.reallocPending': survivors.length > 0
+        ? { from: decl.totalPool || 0, ...(v20 ? { fromRegular: decl.v20Celerity.regular ?? decl.celerityCap } : {}) }
+        : false,
       'flags.vtm-v20.deferred': deferred.length ? deferred : null,
     });
   }
@@ -1002,7 +1065,7 @@ export async function rollDefense(msg) {
         const spent = defLedger[i] || 0;
         const remaining = alloc - spent;
         if (remaining > 0) {
-          declaredDefenses.push({ idx: i, defense: a.defense, alloc, spent, remaining });
+          declaredDefenses.push({ idx: i, defense: a.defense, alloc, spent, remaining, celerity: !!a.celerity });
         }
       } else if (!usedIndices.has(i) && (a.attackId || (!a.defense && !a.fullDefense))) {
         let name = a.text || 'Action';
@@ -1010,6 +1073,7 @@ export async function rollDefense(msg) {
           const resolved = sheet._getAttackById(a.attackId);
           if (resolved?.name) name = resolved.name;
         }
+        if (a.celerity) name += ' (Celerity)';
         abortableActions.push({ idx: i, name, alloc: a.alloc || 1 });
       }
     });
@@ -1076,7 +1140,7 @@ export async function rollDefense(msg) {
       for (const dd of declaredDefenses) {
         if (dd.remaining <= 0) continue;
         const d = types[dd.defense];
-        btnEntries.push([`decl-${dd.idx}`, `${d.label} [${dd.remaining}/${dd.alloc} dice remaining]`]);
+        btnEntries.push([`decl-${dd.idx}`, `${d.label}${dd.celerity ? ' (Celerity)' : ''} [${dd.remaining}/${dd.alloc} dice remaining]`]);
       }
       const abortables = abortableActions.filter(ab => !sheet?._resExecuted?.has(ab.idx));
       if (abortables.length && !abortFailed) {
