@@ -1,6 +1,6 @@
 # Ghouls fork of Foundry-VTM-V20
 
-A fork of [The Final Artificer's Foundry-VTM-V20](https://github.com/The-Final-Artificer/Foundry-VTM-V20) (MIT), based on upstream **v1.1.5**. It adds four things:
+A fork of [The Final Artificer's Foundry-VTM-V20](https://github.com/The-Final-Artificer/Foundry-VTM-V20) (MIT), based on upstream **v1.1.5**. It adds five things:
 
 ## 1. Ghoul / Revenant actor type
 
@@ -72,6 +72,29 @@ Logic lives in `module/celerity-v20.mjs`. Its pure helpers have tests: `node --t
 - `tallyDice` is a single counting function for every card. Tests check it against the system's existing counts on 2,000 random rolls. The existing roll code still does its own counting; `tallyDice` is used only for recounts.
 - Tests: `node --test tests/*.test.mjs`. `roll-record-combat.test.mjs` runs the attack, defense and damage flows with Foundry stubbed out.
 
+## 5. Nightfall and the hand-edit report
+
+**Calendar Nightfall** (V20 pp. 267–268)
+- The GM's client watches the world clock (`updateWorldTime`). Calendaria advances through `game.time.advance`, so its clock, chat `/advance` and time skips all count.
+- Each **sunset** the clock passes is one night. Sunset comes from `CALENDARIA.api.getActiveCalendar().sunset(time, zone)` for that date. Without Calendaria it uses the **Fallback waking hour** (default 18).
+- Each night: vampires lose 1 blood, and everyone included gains 1 Willpower (capped at the rating). That means player characters, plus Companions while that setting is on (the default).
+- A jump of 7 or more nights opens the window for the ST to check instead of applying. Moving the clock backwards does nothing.
+
+**The Nightfall window**
+- Open it with the moon tool in the Token controls (GM only) or `game.vtm.openNightfall()`.
+- Modes: Night passes (× nights), End of Chapter, End of Story (full Willpower).
+- Each row has Blood ±, Willpower ±, Full and XP, with an ALL row that copies to every ticked row. Player characters and Companions are ticked.
+- XP goes through vtm-v20-xp `api.award`, grouped by amount, with the reason.
+- One summary card is posted.
+
+**Hand-edit report**
+- The sheet's Blood + and −, Willpower squares and Health boxes pass a `vtmHand` option with their update.
+- The active GM whispers all GMs when a non-GM makes one.
+
+**Settings:** Calendar Nightfall, Calendar Nightfall includes Companions, Fallback waking hour, Report hand edits to the GM.
+
+**Code:** `module/nightfall.mjs`. Tests: `tests/nightfall*.test.mjs`.
+
 ## Changed files
 
 | File | Change |
@@ -89,13 +112,15 @@ Logic lives in `module/celerity-v20.mjs`. Its pure helpers have tests: `node --t
 | `module/celerity-v20.mjs` | New: V20 Celerity / full auto settings and rules |
 | `tests/celerity-v20.test.mjs` | New: tests for the Celerity rules helpers |
 | `module/discipline-effects.mjs` | Dexterity bonus by Celerity mode |
-| `module/vampire-sheet.mjs` | Celerity bolt, V20 confirm, end-of-turn slots, realloc, full auto prompt; roll cards through renderRollCard with damage meta |
+| `module/vampire-sheet.mjs` | Celerity bolt, V20 confirm, end-of-turn slots, realloc, full auto prompt; roll cards through renderRollCard with damage meta; hand-edit tags on Blood/WP/Health clicks |
 | `module/combat.mjs` | V20 abort paths, full auto bonus, Celerity labels; Edit roll card kinds, attack seed, damage meta |
 | `module/initiative.mjs` | Initiative correction, end-of-turn slot order, flag cleanup |
-| `vtm-v20.mjs` | Setting and Edit roll hook registration |
+| `vtm-v20.mjs` | Setting, Edit roll and Nightfall registration; `game.vtm.openNightfall` |
 | `module/roll-record.mjs` | New: roll records, Edit roll / Revert, tallyDice |
 | `tests/roll-record*.test.mjs` | New: tally equivalence, recounts, combat card flows |
 | `module/dice.mjs` | Roll cards through renderRollCard |
+| `module/nightfall.mjs` | New: calendar Nightfall, Nightfall window, hand-edit report |
+| `tests/nightfall*.test.mjs` | New: sunset counting, presets, calendar flow, XP grouping, hand-edit whispers |
 | `system.json` | Fork manifest |
 
 ## Merging upstream

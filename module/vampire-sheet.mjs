@@ -1,5 +1,6 @@
 import { VTM } from './config.mjs';
 import { renderRollCard } from './roll-record.mjs';
+import { handEdit } from './nightfall.mjs';
 import { showDice, promptRollAdjust } from './dice.mjs';
 import { TRAIT_DESCRIPTIONS } from './trait-descriptions.mjs';
 import { ChargenWizard } from './chargen.mjs';
@@ -1066,19 +1067,21 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         if (level.startsWith('extra-')) {
           const idx = parseInt(level.slice(6), 10);
           const extra = [...(this.document.system.health.extra ?? [])];
-          extra[idx] = ((extra[idx] || 0) + 1) % 4;
-          this.document.update({ 'system.health.extra': extra });
+          const from = extra[idx] || 0;
+          extra[idx] = (from + 1) % 4;
+          this.document.update({ 'system.health.extra': extra }, handEdit(`health:${level}`, from, extra[idx]));
           return;
         }
         const cur = this.document.system.health.levels[level];
-        this.document.update({ [`system.health.levels.${level}`]: (cur + 1) % 4 });
+        this.document.update({ [`system.health.levels.${level}`]: (cur + 1) % 4 }, handEdit(`health:${level}`, cur, (cur + 1) % 4));
       }));
 
     el.querySelectorAll('.wp-track .square').forEach(sq =>
       sq.addEventListener('click', () => {
         const val = parseInt(sq.dataset.value);
         const cur = this.document.system.willpower.value;
-        this.document.update({ 'system.willpower.value': val === cur ? val - 1 : val });
+        const to = val === cur ? val - 1 : val;
+        this.document.update({ 'system.willpower.value': to }, handEdit('willpower', cur, to));
       }));
 
     // -- Trait selection & quick-roll dice button ---
@@ -1257,12 +1260,12 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       const cur = this.document.system.blood.value;
       if (cur > 0) {
         this._playHealAnimation();
-        this.document.update({ 'system.blood.value': cur - 1 });
+        this.document.update({ 'system.blood.value': cur - 1 }, handEdit('blood', cur, cur - 1));
       }
     });
     el.querySelector('.blood-gain')?.addEventListener('click', () => {
       const { value, max } = this.document.system.blood;
-      if (value < max) this.document.update({ 'system.blood.value': value + 1 });
+      if (value < max) this.document.update({ 'system.blood.value': value + 1 }, handEdit('blood', value, value + 1));
     });
 
     el.querySelectorAll('.item-open').forEach(btn =>

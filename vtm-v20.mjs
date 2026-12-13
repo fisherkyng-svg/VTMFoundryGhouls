@@ -4,6 +4,7 @@ import { GhoulData } from './module/ghoul-data.mjs';
 import { registerPathVirtueSettings, registerPathVirtueHooks } from './module/path-virtues.mjs';
 import { registerCombatRuleSettings } from './module/celerity-v20.mjs';
 import { registerRollRecordHooks } from './module/roll-record.mjs';
+import { registerNightfallSettings, registerNightfallHooks, openNightfall } from './module/nightfall.mjs';
 import { MortalData } from './module/mortal-data.mjs';
 import { DisciplineData, BackgroundData, MeritData, WeaponData, ArmorData, EquipmentData, ContainerData, PathData, RitualData, ClanData } from './module/item-data.mjs';
 import { VampireSheet } from './module/vampire-sheet.mjs';
@@ -260,7 +261,7 @@ function openLightbox(src, title) {
 Hooks.once('init', () => {
   console.log('VtM V20 | Initializing');
 
-  game.vtm = { rollDicePool, rollAttack, ChargenWizard, openLightbox };
+  game.vtm = { rollDicePool, rollAttack, ChargenWizard, openLightbox, openNightfall };
   CONFIG.VTM = VTM;
   registerInitiativeHooks();
   registerCoverStatusEffects();
@@ -319,6 +320,8 @@ Hooks.once('init', () => {
   registerPathVirtueHooks();
   registerCombatRuleSettings();
   registerRollRecordHooks();
+  registerNightfallSettings();
+  registerNightfallHooks();
 
   game.settings.register('vtm-v20', 'moneyAnimation', {
     name: 'Money Change Animation',
