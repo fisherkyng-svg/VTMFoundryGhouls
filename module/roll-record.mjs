@@ -163,23 +163,53 @@ KINDS.set('falling', ({ ctx, msg }) => {
 
 const pending = new Map();
 
-// Drop-in for renderTemplate on roll cards. The record rides along to the
-// message through preCreateChatMessage, matched on the rendered HTML.
+function render(path, ctx) {
+  const fn = foundry.applications?.handlebars?.renderTemplate ?? globalThis.renderTemplate;
+  return fn(path, ctx);
+}
+
+// Drop-in for renderTemplate on roll cards. The card's root element gets a
+// data-vtm-roll id; preCreateChatMessage finds it in the message content and
+// attaches the record. (Matching on the whole HTML failed: Foundry tidies the
+// markup when the message is created.)
 export async function renderRollCard(path, ctx, meta = {}) {
-  const html = await renderTemplate(path, ctx);
+  let html = await render(path, ctx);
   if (cardEntries(path, ctx, meta).length) {
-    pending.set(html, { template: path, ctx: foundry.utils.deepClone(ctx), meta });
-    setTimeout(() => pending.delete(html), 120000);
+    const id = foundry.utils.randomID();
+    html = html.replace(/^(\s*<[a-zA-Z][\w-]*)/, `$1 data-vtm-roll="${id}"`);
+    const rec = { template: path, ctx: foundry.utils.deepClone(ctx), meta };
+    pending.set(id, rec);
+    pendingByText.set(normalizeHtml(html), id);
+    const timer = setTimeout(() => { pending.delete(id); pendingByText.delete(normalizeHtml(html)); }, 300000);
+    timer?.unref?.(); // node tests only; browsers return a number
   }
   return html;
+}
+
+// Fallback match if a sanitizer ever drops the data attribute: compare the
+// markup with whitespace, quotes, self-closing slashes and our attribute
+// normalized away
+const pendingByText = new Map();
+export function normalizeHtml(html) {
+  return String(html || '')
+    .replace(/\sdata-vtm-roll="[^"]*"/g, '')
+    .replace(/\s*\/>/g, '>')
+    .replace(/["']/g, '')
+    .replace(/\s+/g, '');
+}
+
+export function rollIdOf(content) {
+  return /data-vtm-roll="([^"]+)"/.exec(String(content || ''))?.[1] ?? null;
 }
 
 export function registerRollRecordHooks() {
   Hooks.on('preCreateChatMessage', (msg, data) => {
     const content = data?.content ?? msg.content;
-    const rec = content ? pending.get(content) : null;
+    const id = rollIdOf(content) ?? rollIdOf(msg.content) ?? pendingByText.get(normalizeHtml(content)) ?? null;
+    const rec = id ? pending.get(id) : null;
     if (!rec) return;
-    pending.delete(content);
+    pending.delete(id);
+    pendingByText.delete(normalizeHtml(content));
     msg.updateSource({ flags: { [SYS]: { rollCard: rec } } });
   });
 
@@ -222,7 +252,7 @@ function compute(msg, edits, preview, options = {}) {
 
 async function commit(msg, edits, options) {
   const { ctx, audit, out, rec } = compute(msg, edits, false, options);
-  const html = await renderTemplate(rec.template, ctx);
+  const html = await render(rec.template, ctx);
   const first = !rec.originalContent;
   const orig = first ? msg.content : rec.originalContent;
   const origCombat = first ? (msg.flags?.[SYS]?.combat ?? null) : (rec.originalCombat ?? null);

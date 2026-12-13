@@ -78,3 +78,16 @@ test('Cards without dice get no record', () => {
   assert.equal(cardEntries(T + 'combat-card.hbs', { noDice: true }).length, 0);
   assert.equal(cardEntries(T + 'roll-dialog.hbs', { dice: [{ value: 5 }] }).length, 0);
 });
+
+test('Roll id survives Foundry tidying the HTML', async () => {
+  globalThis.foundry.utils.randomID = () => 'abc123';
+  globalThis.foundry.applications = { handlebars: { renderTemplate: async () => '<div class="vtm-roll success">\n  <img class="roll-portrait" src="a.png" style="" />\n</div>' } };
+  globalThis.Hooks = { on() {} };
+  const { renderRollCard, rollIdOf, normalizeHtml } = await import('../module/roll-record.mjs');
+  const html = await renderRollCard(T + 'roll-result.hbs', { dice: [{ value: 7, status: 'success' }], difficulty: 6, total: 1, outcome: 'success' });
+  assert.match(html, /^<div data-vtm-roll="abc123" class="vtm-roll success">/);
+  const tidied = html.replace(' />', '>');
+  assert.equal(rollIdOf(tidied), 'abc123');
+  // and if the attribute were stripped, the normalized text still matches
+  assert.equal(normalizeHtml(tidied.replace(' data-vtm-roll="abc123"', '')), normalizeHtml(html));
+});
