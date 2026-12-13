@@ -1,5 +1,6 @@
 // Find an active player who owns this actor (prefer non-GM so dice match the player's theme)
 import { blindedDifficulty } from './status-effects.mjs';
+import { renderRollCard } from './roll-record.mjs';
 import { effectiveTraitValue, potenceLevel, potenceAutoSuccesses, usesStrengthTrait } from './discipline-effects.mjs';
 
 const PHYSICAL_ATTRS = new Set(['attributes.strength', 'attributes.dexterity', 'attributes.stamina']);
@@ -414,7 +415,7 @@ export async function rollDicePool(actor, { trait, trait2, label, pool, difficul
   if (wpUsed) autoLabels.push('1 WP');
   const autoLabel = autoLabels.join(' + ');
 
-  const chatHtml = await renderTemplate('systems/vtm-v20/templates/roll-result.hbs', {
+  const chatHtml = await renderRollCard('systems/vtm-v20/templates/roll-result.hbs', {
     actorImg: actor.img, actorName: actor.name,
     label: result.label, pool: result.pool, difficulty: result.difficulty,
     specialty: result.specialty, dice, total, outcome, portraitStyle,
@@ -471,7 +472,7 @@ export async function rollFixedPool(actor, { pool, difficulty = 6, label = 'Roll
     portraitStyle = `object-position: calc(50% + ${x}px) calc(50% + ${y}px); transform: scale(${pScale});`;
   }
 
-  const chatHtml = await renderTemplate('systems/vtm-v20/templates/roll-result.hbs', {
+  const chatHtml = await renderRollCard('systems/vtm-v20/templates/roll-result.hbs', {
     actorImg: actor?.img ?? game.user.avatar,
     actorName: actor?.name ?? game.user.name,
     label, pool, difficulty, specialty, dice, total, outcome, portraitStyle,

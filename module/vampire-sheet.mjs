@@ -1,4 +1,5 @@
 import { VTM } from './config.mjs';
+import { renderRollCard } from './roll-record.mjs';
 import { showDice, promptRollAdjust } from './dice.mjs';
 import { TRAIT_DESCRIPTIONS } from './trait-descriptions.mjs';
 import { ChargenWizard } from './chargen.mjs';
@@ -3009,7 +3010,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
     if (!autoLabel && autoSuccesses) autoLabel = `${autoSuccesses} Potence`;
 
-    const chatHtml = await renderTemplate('systems/vtm-v20/templates/roll-result.hbs', {
+    const chatHtml = await renderRollCard('systems/vtm-v20/templates/roll-result.hbs', {
       actorImg: actor.img, actorName: actor.name,
       label, pool, difficulty, specialty: false, dice, total, outcome, extra, ledgeBtn, portraitStyle,
       autoSuccesses, autoLabel, diceTotal,
@@ -5660,7 +5661,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       await applyHealthDamage(actor, incoming, dmgType);
       await checkIncapacitated(actor);
       const cond = getCondition(actor);
-      const chatHtml = await renderTemplate('systems/vtm-v20/templates/damage-card.hbs', {
+      const chatHtml = await renderRollCard('systems/vtm-v20/templates/damage-card.hbs', {
         attackerName: 'Electrocution', attackerImg: actor.img,
         attackerPortraitStyle: portraitStyle,
         defenderName: actor.name, defenderImg: actor.img,
@@ -5673,7 +5674,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         netDamage: incoming, noDamage: false,
         damageAdjustment: cond === 'Incapacitated' ? 'Incapacitated by electricity: possible permanent damage (Storyteller).' : null,
         condition: cond, penalty: actor.system.woundPenalty ? `${actor.system.woundPenalty}` : null,
-      });
+      }, { targetActorId: actor.id, targetTokenId: actor.token?.id ?? null, dt: dmgType });
       await ChatMessage.create({
         user: game.user.id,
         speaker: ChatMessage.getSpeaker({ actor }),
@@ -5708,7 +5709,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (fortLevel) soakParts.push(`Fort ${fortLevel}`);
     soakParts.push('no armor');
 
-    const chatHtml = await renderTemplate('systems/vtm-v20/templates/damage-card.hbs', {
+    const chatHtml = await renderRollCard('systems/vtm-v20/templates/damage-card.hbs', {
       attackerName: 'Electrocution', attackerImg: actor.img,
       attackerPortraitStyle: portraitStyle,
       defenderName: actor.name, defenderImg: actor.img,
@@ -5721,7 +5722,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       netDamage: net, noDamage: net === 0,
       damageAdjustment: botched ? 'Soak botched: the current fries blood and brain, the damage is aggravated.' : null,
       condition: cond, penalty: actor.system.woundPenalty ? `${actor.system.woundPenalty}` : null,
-    });
+    }, { targetActorId: actor.id, targetTokenId: actor.token?.id ?? null, dt: dmgType });
 
     await showDice(roll, actor);
     await ChatMessage.create({
@@ -5829,7 +5830,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       scarNote = 'Scarred by the flames: Appearance reduced by 1 until wounds heal to Bruised.';
     }
 
-    const chatHtml = await renderTemplate('systems/vtm-v20/templates/damage-card.hbs', {
+    const chatHtml = await renderRollCard('systems/vtm-v20/templates/damage-card.hbs', {
       attackerName: 'Fire', attackerImg: actor.img,
       attackerPortraitStyle: portraitStyle,
       defenderName: actor.name, defenderImg: actor.img,
@@ -5842,7 +5843,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       netDamage: net, noDamage: net === 0,
       damageAdjustment: scarNote,
       condition: cond, penalty: actor.system.woundPenalty ? `${actor.system.woundPenalty}` : null,
-    });
+    }, { targetActorId: actor.id, targetTokenId: actor.token?.id ?? null, dt: dmgType });
 
     if (roll) await showDice(roll, actor);
     await ChatMessage.create({
@@ -5894,7 +5895,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     if (!hasStatus(FRENZY_STATUS_ID, actor)) {
       await actor.createEmbeddedDocuments('ActiveEffect', [this._frenzyEffectData()]);
     }
-    const html = await renderTemplate('systems/vtm-v20/templates/combat-card.hbs', {
+    const html = await renderRollCard('systems/vtm-v20/templates/combat-card.hbs', {
       actorImg: actor.img, actorName: actor.name,
       portraitStyle: this._portraitStyle(),
       label: 'Frenzy', noDice: true,
@@ -5915,7 +5916,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       .map(e => e.id);
     if (ids.length) await actor.deleteEmbeddedDocuments('ActiveEffect', ids);
     await actor.unsetFlag('vtm-v20', 'frenzyDiff');
-    const html = await renderTemplate('systems/vtm-v20/templates/combat-card.hbs', {
+    const html = await renderRollCard('systems/vtm-v20/templates/combat-card.hbs', {
       actorImg: actor.img, actorName: actor.name,
       portraitStyle: this._portraitStyle(),
       label: `${name} Ends`, noDice: true,
@@ -6040,7 +6041,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       const iLabel = picked.prov === 'evil' ? 'Blatantly evil act' : (iProv?.label ?? 'Provocation');
 
       if (iDiff >= instinctVal) {
-        const forcedHtml = await renderTemplate('systems/vtm-v20/templates/combat-card.hbs', {
+        const forcedHtml = await renderRollCard('systems/vtm-v20/templates/combat-card.hbs', {
           actorImg: actor.img, actorName: actor.name,
           portraitStyle: this._portraitStyle(),
           label: `Frenzy: ${iLabel}`, noDice: true,
@@ -6071,7 +6072,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       if (wants) {
         await this._enterFrenzy({ difficulty: iDiff });
       } else {
-        const heldHtml = await renderTemplate('systems/vtm-v20/templates/combat-card.hbs', {
+        const heldHtml = await renderRollCard('systems/vtm-v20/templates/combat-card.hbs', {
           actorImg: actor.img, actorName: actor.name,
           portraitStyle: this._portraitStyle(),
           label: `Frenzy: ${iLabel}`, noDice: true,
@@ -6358,7 +6359,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
     await checkIncapacitated(actor);
     const cond = getCondition(actor);
 
-    const chatHtml = await renderTemplate('systems/vtm-v20/templates/damage-card.hbs', {
+    const chatHtml = await renderRollCard('systems/vtm-v20/templates/damage-card.hbs', {
       attackerName: 'Sunlight', attackerImg: actor.img,
       attackerPortraitStyle: this._portraitStyle(),
       defenderName: actor.name, defenderImg: actor.img,
@@ -6371,7 +6372,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       netDamage: net, noDamage: net === 0,
       damageAdjustment: setite ? 'Followers of Set: sunlight deals two additional health levels.' : null,
       condition: cond, penalty: actor.system.woundPenalty ? `${actor.system.woundPenalty}` : null,
-    });
+    }, { targetActorId: actor.id, targetTokenId: actor.token?.id ?? null, dt: dmgType });
 
     if (roll) await showDice(roll, actor);
     await ChatMessage.create({
@@ -6436,7 +6437,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       await checkIncapacitated(actor);
       const cond = getCondition(actor);
       const pen = actor.system.woundPenalty || 0;
-      const chatHtml = await renderTemplate('systems/vtm-v20/templates/damage-card.hbs', {
+      const chatHtml = await renderRollCard('systems/vtm-v20/templates/damage-card.hbs', {
         attackerName: 'Fall', attackerImg: actor.img,
         attackerPortraitStyle: portraitStyle,
         defenderName: actor.name, defenderImg: actor.img,
@@ -6449,7 +6450,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         netDamage: total, noDamage: total === 0,
         damageAdjustment: null,
         condition: cond, penalty: pen ? `${pen}` : null,
-      });
+      }, { targetActorId: actor.id, targetTokenId: actor.token?.id ?? null, dt: dmgType });
 
       await showDice(roll, actor);
       await ChatMessage.create({
@@ -6461,7 +6462,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       return;
     }
 
-    const chatHtml = await renderTemplate('systems/vtm-v20/templates/falling-card.hbs', {
+    const chatHtml = await renderRollCard('systems/vtm-v20/templates/falling-card.hbs', {
       actorImg: actor.img, actorName: actor.name, portraitStyle,
       height: choice.height, unit: choice.unit, dmgType,
       pool: dice, dice: diceResults, total, terminal,
@@ -6498,7 +6499,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         portraitStyle = `object-position: calc(50% + ${(pFlags.offX * r).toFixed(1)}px) calc(50% + ${(pFlags.offY * r).toFixed(1)}px); transform: scale(${pFlags.scale});`;
       }
 
-      const chatHtml = await renderTemplate('systems/vtm-v20/templates/damage-card.hbs', {
+      const chatHtml = await renderRollCard('systems/vtm-v20/templates/damage-card.hbs', {
         attackerName: 'Fall', attackerImg: actor.img,
         attackerPortraitStyle: portraitStyle,
         defenderName: actor.name, defenderImg: actor.img,
@@ -6511,7 +6512,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
         netDamage: net, noDamage: net === 0,
         damageAdjustment: null,
         condition: cond, penalty: pen ? `${pen}` : null,
-      });
+      }, { targetActorId: actor.id, targetTokenId: actor.token?.id ?? null, dt: fallData.dmgType });
 
       await ChatMessage.create({
         user: game.user.id,
@@ -6555,7 +6556,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       portraitStyle = `object-position: calc(50% + ${(pFlags.offX * r).toFixed(1)}px) calc(50% + ${(pFlags.offY * r).toFixed(1)}px); transform: scale(${pFlags.scale});`;
     }
 
-    const chatHtml = await renderTemplate('systems/vtm-v20/templates/damage-card.hbs', {
+    const chatHtml = await renderRollCard('systems/vtm-v20/templates/damage-card.hbs', {
       attackerName: 'Fall', attackerImg: actor.img,
       attackerPortraitStyle: portraitStyle,
       defenderName: actor.name, defenderImg: actor.img,
@@ -6568,7 +6569,7 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       netDamage: net, noDamage: net === 0,
       damageAdjustment: rawNet !== net ? `Vampire bashing damage halved: ${rawNet} to ${net}.` : null,
       condition: cond, penalty: pen ? `${pen}` : null,
-    });
+    }, { targetActorId: actor.id, targetTokenId: actor.token?.id ?? null, dt: fallData.dmgType });
 
     await showDice(roll, actor);
     await ChatMessage.create({

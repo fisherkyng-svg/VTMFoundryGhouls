@@ -1,6 +1,6 @@
 # Ghouls fork of Foundry-VTM-V20
 
-A fork of [The Final Artificer's Foundry-VTM-V20](https://github.com/The-Final-Artificer/Foundry-VTM-V20) (MIT), based on upstream **v1.1.5**. It adds three things:
+A fork of [The Final Artificer's Foundry-VTM-V20](https://github.com/The-Final-Artificer/Foundry-VTM-V20) (MIT), based on upstream **v1.1.5**. It adds four things:
 
 ## 1. Ghoul / Revenant actor type
 
@@ -55,6 +55,23 @@ Two world settings. Both default to the upstream behaviour.
 
 Logic lives in `module/celerity-v20.mjs`. Its pure helpers have tests: `node --test tests/celerity-v20.test.mjs`.
 
+## 4. Storyteller "Edit roll" on chat cards
+
+- Right-click a roll card in chat as GM and you get **Edit roll…** and **Revert edit**, next to Foundry's own options. Players see no change.
+- **Edit roll** recounts the **same dice**; nothing is rerolled. For each roll on the card you can set the difficulty, toggle the specialty, and add or remove successes. On attack cards you can also set the target to your currently targeted token, or clear it. A live preview shows the result before you apply it.
+- **Recording:** roll cards render through `renderRollCard()` in `module/roll-record.mjs` instead of `renderTemplate`. The template, its render context (which already holds the dice faces) and some extra meta go onto the message as `flags.vtm-v20.rollCard`, matched to the message in `preCreateChatMessage`. Cards rolled before this update have no record, so they get no menu item.
+- **Re-render:** the card is drawn again from its own template, with an audit line under it that everyone sees ("Edited by ST: diff 6 → 7, target → Vera"). Edits are always measured from the original roll, which is kept so Revert restores the card exactly.
+- **What each kind of card does after an edit** is registered in combat.mjs with `registerCardKind`:
+  - **Attack:** the Defend button and the `combat` flags follow the new successes and target.
+  - **Defense:** the Roll Damage button and net successes follow the new total.
+  - **Damage:** net damage is recalculated, and the health track is adjusted by the difference (on by default). The card remembers how much damage it has actually applied in `rollCard.state.netDamage`.
+  - **Resisted:** the winner is decided again.
+  - **Falling:** `fall.dmgTotal` is updated until the soak has been rolled.
+- **Editing after the next step has run** (`combat.resolved`) changes only that card. The dialog warns first, and the audit line says "(after defense)" or "(after damage)".
+- **Not undone by an edit:** statuses, blood, Willpower, ammo and healing the original roll already caused. The dialog says so.
+- `tallyDice` is a single counting function for every card. Tests check it against the system's existing counts on 2,000 random rolls. The existing roll code still does its own counting; `tallyDice` is used only for recounts.
+- Tests: `node --test tests/*.test.mjs`. `roll-record-combat.test.mjs` runs the attack, defense and damage flows with Foundry stubbed out.
+
 ## Changed files
 
 | File | Change |
@@ -70,12 +87,15 @@ Logic lives in `module/celerity-v20.mjs`. Its pure helpers have tests: `node --t
 | `templates/vampire-sheet.hbs` | Ghoul header and status blocks |
 | `module/chargen.mjs` | Path virtue base |
 | `module/celerity-v20.mjs` | New: V20 Celerity / full auto settings and rules |
-| `tests/celerity-v20.test.mjs` | New: tests for the rules helpers |
+| `tests/celerity-v20.test.mjs` | New: tests for the Celerity rules helpers |
 | `module/discipline-effects.mjs` | Dexterity bonus by Celerity mode |
-| `module/vampire-sheet.mjs` | Celerity bolt, V20 confirm, end-of-turn slots, realloc, full auto prompt |
-| `module/combat.mjs` | V20 abort paths, full auto bonus, Celerity labels |
+| `module/vampire-sheet.mjs` | Celerity bolt, V20 confirm, end-of-turn slots, realloc, full auto prompt; roll cards through renderRollCard with damage meta |
+| `module/combat.mjs` | V20 abort paths, full auto bonus, Celerity labels; Edit roll card kinds, attack seed, damage meta |
 | `module/initiative.mjs` | Initiative correction, end-of-turn slot order, flag cleanup |
-| `vtm-v20.mjs` | Setting registration |
+| `vtm-v20.mjs` | Setting and Edit roll hook registration |
+| `module/roll-record.mjs` | New: roll records, Edit roll / Revert, tallyDice |
+| `tests/roll-record*.test.mjs` | New: tally equivalence, recounts, combat card flows |
+| `module/dice.mjs` | Roll cards through renderRollCard |
 | `system.json` | Fork manifest |
 
 ## Merging upstream

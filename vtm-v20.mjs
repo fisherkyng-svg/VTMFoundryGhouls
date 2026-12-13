@@ -3,6 +3,7 @@ import { VampireData } from './module/vampire-data.mjs';
 import { GhoulData } from './module/ghoul-data.mjs';
 import { registerPathVirtueSettings, registerPathVirtueHooks } from './module/path-virtues.mjs';
 import { registerCombatRuleSettings } from './module/celerity-v20.mjs';
+import { registerRollRecordHooks } from './module/roll-record.mjs';
 import { MortalData } from './module/mortal-data.mjs';
 import { DisciplineData, BackgroundData, MeritData, WeaponData, ArmorData, EquipmentData, ContainerData, PathData, RitualData, ClanData } from './module/item-data.mjs';
 import { VampireSheet } from './module/vampire-sheet.mjs';
@@ -317,6 +318,7 @@ Hooks.once('init', () => {
   registerPathVirtueSettings();
   registerPathVirtueHooks();
   registerCombatRuleSettings();
+  registerRollRecordHooks();
 
   game.settings.register('vtm-v20', 'moneyAnimation', {
     name: 'Money Change Animation',

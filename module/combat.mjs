@@ -1,6 +1,7 @@
 // Combat resolution: attack rolls, defense choices, damage + soak, auto-apply
 import { showDice, isEncumbered, promptRollAdjust, unbalancedPenalty } from './dice.mjs';
 import { isV20FullAuto, fullAutoBonus, regularSpent } from './celerity-v20.mjs';
+import { renderRollCard, registerCardKind } from './roll-record.mjs';
 import {
   statusIconVisibility,
   BLINDED_STATUS_ID,
@@ -654,7 +655,7 @@ export async function rollAttack(attacker, atk, options = {}) {
     const sublabel = contextParts.length
       ? `${parts.join(' + ')} | ${contextParts.join(' | ')}`
       : parts.join(' + ');
-    const html = await renderTemplate('systems/vtm-v20/templates/combat-card.hbs', {
+    const html = await renderRollCard('systems/vtm-v20/templates/combat-card.hbs', {
       actorImg: attacker.img, actorName: attacker.name,
       portraitStyle: portraitStyle(attacker),
       targetImg: defender.img,
@@ -739,7 +740,26 @@ export async function rollAttack(attacker, atk, options = {}) {
   const autoLabel = autoLabels.join(' + ');
 
   const canDef = atkOutcome === 'success' && !!defender;
-  const html = await renderTemplate('systems/vtm-v20/templates/combat-card.hbs', {
+  // Everything the defense step needs except the defender, kept on the card
+  // so the ST can add a target after the roll
+  const combatSeed = {
+    phase: 'attack',
+    attackerId: attacker.id,
+    attackerTokenId: attackerToken?.id || null,
+    attackSuccesses: atkTotal,
+    weaponName: atk.name,
+    damageFormula: atk.damageFormula,
+    damageType: atk.damageType,
+    isBite: !!atk.bite, biteKiss, isClinch: !!atk.clinch, isDisarm: !!atk.disarm, isHold: !!atk.hold, isSweep: !!atk.sweep, isTackle: !!atk.tackle,
+    attackSkill: atk.skill || null,
+    isRanged: atk.isRanged,
+    isFirearm: !!atk.firearm,
+    targetingDamageMod: targeting?.damageMod || 0,
+    targetingLabel: targeting?.label || null,
+    targetingHeadshot: targeting?.headshot || false,
+    bypassArmor,
+  };
+  const html = await renderRollCard('systems/vtm-v20/templates/combat-card.hbs', {
     actorImg: attacker.img, actorName: attacker.name,
     portraitStyle: portraitStyle(attacker),
     targetImg: defender?.img || null,
@@ -750,29 +770,11 @@ export async function rollAttack(attacker, atk, options = {}) {
     autoSuccesses: atkAuto, autoLabel, diceTotal: res.total,
     canDefend: canDef, targetName: defender?.name,
     poolNote: options.poolNote || '',
-  });
+  }, { kind: 'attack', combatSeed, label: atk.name, target: defender ? { actorId: defender.id, tokenId: target?.id ?? null } : null });
 
   const flags = {};
   if (canDef) {
-    flags['vtm-v20'] = { combat: {
-      phase: 'attack',
-      attackerId: attacker.id,
-      attackerTokenId: attackerToken?.id || null,
-      defenderTokenId: target.id,
-      defenderId: defender.id,
-      attackSuccesses: atkTotal,
-      weaponName: atk.name,
-      damageFormula: atk.damageFormula,
-      damageType: atk.damageType,
-      isBite: !!atk.bite, biteKiss, isClinch: !!atk.clinch, isDisarm: !!atk.disarm, isHold: !!atk.hold, isSweep: !!atk.sweep, isTackle: !!atk.tackle,
-      attackSkill: atk.skill || null,
-      isRanged: atk.isRanged,
-      isFirearm: !!atk.firearm,
-      targetingDamageMod: targeting?.damageMod || 0,
-      targetingLabel: targeting?.label || null,
-      targetingHeadshot: targeting?.headshot || false,
-      bypassArmor,
-    }};
+    flags['vtm-v20'] = { combat: { ...combatSeed, defenderTokenId: target.id, defenderId: defender.id } };
   }
 
   await showDice(roll, attacker);
@@ -918,7 +920,7 @@ async function runAbortFlow(defender, combatant, sheet, types, abortables, decl,
     await wpRoll.evaluate();
     const wpRes = evalPool(wpRoll, 6);
     await showDice(wpRoll, defender);
-    const wpHtml = await renderTemplate('systems/vtm-v20/templates/combat-card.hbs', {
+    const wpHtml = await renderRollCard('systems/vtm-v20/templates/combat-card.hbs', {
       actorImg: defender.img, actorName: defender.name,
       portraitStyle: portraitStyle(defender),
       label: 'Willpower: Abort to Defense', sublabel: `Willpower ${wpMax}`,
@@ -1283,7 +1285,7 @@ export async function rollDefense(msg) {
   // No defense chosen: attack lands with full successes
   if (!choice) {
     base.netSuccesses = c.attackSuccesses;
-    const html = await renderTemplate('systems/vtm-v20/templates/combat-card.hbs', {
+    const html = await renderRollCard('systems/vtm-v20/templates/combat-card.hbs', {
       actorImg: defender.img, actorName: defender.name,
       portraitStyle: portraitStyle(defender),
       label: 'No Defense', sublabel: inClinch ? 'Locked in a grapple' : '',
@@ -1338,7 +1340,7 @@ export async function rollDefense(msg) {
   const defAutoLabel = wpUsed ? '1 WP' : '';
   const verbs = { dodge: 'dodges', block: 'blocks', parry: 'parries' };
 
-  const html = await renderTemplate('systems/vtm-v20/templates/combat-card.hbs', {
+  const html = await renderRollCard('systems/vtm-v20/templates/combat-card.hbs', {
     actorImg: defender.img, actorName: defender.name,
     portraitStyle: portraitStyle(defender),
     label: `${def.label} Defense`, sublabel,
@@ -1349,7 +1351,7 @@ export async function rollDefense(msg) {
     damageBtnLabel: c.isHold ? 'Apply Hold' : null,
     hitLabel: hit ? `${c.weaponName} hits with ${net} net success${net > 1 ? 'es' : ''}!` : null,
     defendedLabel: !hit ? `${defender.name} ${verbs[choice]} the attack!` : null,
-  });
+  }, { kind: 'defense', base, defendedText: `${defender.name} ${verbs[choice]} the attack!`, isHold: !!c.isHold });
 
   await showDice(roll, defender);
   await ChatMessage.create({
@@ -1421,7 +1423,7 @@ async function resolveDirectDamage(source, target, targetToken, { weaponName, dm
     armorDestroyedNotice = `${names} destroyed! ${dmgTotal} damage successes reached twice the armor's rating.`;
   }
 
-  const html = await renderTemplate('systems/vtm-v20/templates/damage-card.hbs', {
+  const html = await renderRollCard('systems/vtm-v20/templates/damage-card.hbs', {
     attackerName: source.name, attackerImg: source.img,
     attackerPortraitStyle: portraitStyle(source),
     defenderName: target.name, defenderImg: target.img,
@@ -1438,7 +1440,7 @@ async function resolveDirectDamage(source, target, targetToken, { weaponName, dm
     armorDestroyedNotice,
     condition: getCondition(target),
     penalty: target.system.woundPenalty ? `${target.system.woundPenalty}` : null,
-  });
+  }, { targetActorId: target.id, targetTokenId: targetToken?.id ?? null, dt, soakDifficulty: soakData.difficulty, halve: true });
 
   await showDice(dmgRoll, source);
   if (soakRoll) await showDice(soakRoll, target);
@@ -1686,7 +1688,7 @@ async function rollResistedStrBrawl(actor, opp, { poolOverride = null, title, co
   let holdLabel = `Str ${oppStr} + Brawl ${oppBrawl}`;
   if (oppWound) holdLabel += ` wound ${oppWound}`;
 
-  const html = await renderTemplate('systems/vtm-v20/templates/resisted-card.hbs', {
+  const html = await renderRollCard('systems/vtm-v20/templates/resisted-card.hbs', {
     title,
     escaperName: actor.name, escaperImg: actor.img, escaperPortraitStyle: portraitStyle(actor),
     holderName: opp.name, holderImg: opp.img, holderPortraitStyle: portraitStyle(opp),
@@ -1823,7 +1825,7 @@ async function rollKissResist(defender, virtueLabel) {
   await roll.evaluate();
   const res = evalPool(roll, 8);
 
-  const html = await renderTemplate('systems/vtm-v20/templates/combat-card.hbs', {
+  const html = await renderRollCard('systems/vtm-v20/templates/combat-card.hbs', {
     actorImg: defender.img, actorName: defender.name,
     portraitStyle: portraitStyle(defender),
     label: 'Resist the Kiss',
@@ -1862,7 +1864,7 @@ export async function rollDamage(msg) {
       holderId: c.attackerId, holderTok: c.attackerTokenId,
       targetId: c.defenderId, targetTok: c.defenderTokenId,
     });
-    const html = await renderTemplate('systems/vtm-v20/templates/combat-card.hbs', {
+    const html = await renderRollCard('systems/vtm-v20/templates/combat-card.hbs', {
       actorImg: attacker.img, actorName: attacker.name,
       portraitStyle: portraitStyle(attacker),
       targetImg: defender.img, targetPortraitStyle: portraitStyle(defender),
@@ -1922,7 +1924,7 @@ export async function rollDamage(msg) {
     if (dmgWoundPen) dLabel += ` wound ${dmgWoundPen}`;
     if (dmgAuto) dLabel += ` + Potence ${dmgAuto} auto`;
 
-    const html = await renderTemplate('systems/vtm-v20/templates/damage-card.hbs', {
+    const html = await renderRollCard('systems/vtm-v20/templates/damage-card.hbs', {
       attackerName: attacker.name, attackerImg: attacker.img,
       attackerPortraitStyle: portraitStyle(attacker),
       defenderName: defender.name, defenderImg: defender.img,
@@ -2059,7 +2061,8 @@ export async function rollDamage(msg) {
   if (dmgAuto) dmgLabel += ` + Potence ${dmgAuto} auto`;
   const soakParts = soakData.parts;
 
-  const html = await renderTemplate('systems/vtm-v20/templates/damage-card.hbs', {
+  const dmgMeta = kissMode ? {} : { targetActorId: c.defenderId, targetTokenId: c.defenderTokenId, dt, soakDifficulty: soakData.difficulty, halve: true };
+  const html = await renderRollCard('systems/vtm-v20/templates/damage-card.hbs', {
     attackerName: attacker.name, attackerImg: attacker.img,
     attackerPortraitStyle: portraitStyle(attacker),
     defenderName: defender.name, defenderImg: defender.img,
@@ -2078,7 +2081,7 @@ export async function rollDamage(msg) {
     armorDestroyedNotice,
     kissMode, kissPenetrated, kissCanResist,
     condition: cond, penalty: pen ? `${pen}` : null,
-  });
+  }, dmgMeta);
 
   await showDice(dmgRoll, attacker);
   if (soakRoll) await showDice(soakRoll, defender);
@@ -2168,7 +2171,7 @@ async function knockdownSave(victim, { difficulty = 8, unbalancedOnSuccess = fal
     keptLabel += ' Still unbalanced: +1 difficulty to actions next round.';
   }
 
-  const html = await renderTemplate('systems/vtm-v20/templates/combat-card.hbs', {
+  const html = await renderRollCard('systems/vtm-v20/templates/combat-card.hbs', {
     actorImg: victim.img, actorName: victim.name,
     portraitStyle: portraitStyle(victim),
     label: 'Knockdown Save', sublabel: `Dex ${dex} + Athletics ${ath}${wp ? ` wound ${wp}` : ''}`,
@@ -2288,3 +2291,137 @@ export function bindCombatButtons(msg, html) {
     });
   }
 }
+
+
+// ── Storyteller Edit roll: what each combat card does after a recount ───
+// See roll-record.mjs. Each handler adjusts the re-rendered card context and
+// says what happens to the combat flags and the health track.
+
+async function removeHealthDamage(actor, n, type) {
+  const sys = actor.system;
+  const counts = countDamage(sys);
+  const t = String(type || '').toLowerCase();
+  const k = t.startsWith('agg') ? 'agg' : t.startsWith('leth') ? 'leth' : 'bash';
+  counts[k] = Math.max(counts[k] - n, 0);
+  await actor.update(rebuildTrack(sys, counts));
+}
+
+registerCardKind('attack', ({ ctx, rec, msg, edits }) => {
+  const cur = msg.flags?.['vtm-v20']?.combat;
+  const resolved = !!cur?.resolved;
+  const origCombat = rec.originalContent ? (rec.originalCombat ?? null) : (cur ?? null);
+  const seed = rec.meta?.combatSeed || origCombat || null;
+  const success = ctx.outcome === 'success';
+
+  // Who the attack is aimed at after this edit
+  let target = null;
+  if (edits.target?.mode === 'set') {
+    const a = getActor(edits.target.actorId, edits.target.tokenId);
+    target = { actorId: edits.target.actorId, tokenId: edits.target.tokenId, name: edits.target.name, img: edits.target.img, style: a ? portraitStyle(a) : '' };
+  } else if (edits.target?.mode !== 'clear') {
+    const t = rec.meta?.target || (origCombat?.defenderId ? { actorId: origCombat.defenderId, tokenId: origCombat.defenderTokenId } : null);
+    if (t) target = { ...t, name: rec.ctx.targetName, img: rec.ctx.targetImg, style: rec.ctx.targetPortraitStyle || '' };
+  }
+
+  const audit = [];
+  if (edits.target) {
+    if (target) {
+      ctx.targetImg = target.img; ctx.targetName = target.name; ctx.targetPortraitStyle = target.style;
+      if (seed?.weaponName) ctx.label = `${seed.weaponName} -> ${target.name}`;
+      audit.push(`target → ${target.name}`);
+    } else {
+      ctx.targetImg = null; ctx.targetName = null; ctx.targetPortraitStyle = '';
+      if (seed?.weaponName) ctx.label = `${seed.weaponName} Attack`;
+      audit.push('target cleared');
+    }
+  }
+
+  ctx.canDefend = success && !!target && !!seed && !resolved;
+  let combat;
+  if (!resolved) {
+    if (success && target && seed) combat = { ...seed, attackSuccesses: ctx.total, defenderId: target.actorId, defenderTokenId: target.tokenId };
+    else if (cur) combat = null;
+  }
+
+  let summary = ctx.outcome === 'botch' ? 'Botch' : success ? `Hit: ${ctx.total} success${ctx.total > 1 ? 'es' : ''}` : 'Miss';
+  if (success) summary += target ? ` vs ${target.name}${resolved ? '' : ' (Defend button)'}` : ' (no target, no Defend button)';
+  return {
+    ctx, combat, audit, summary,
+    warn: resolved ? "Defense already rolled — later cards won't change." : '',
+    after: 'after defense',
+  };
+});
+
+registerCardKind('defense', ({ ctx, rec, msg }) => {
+  const cur = msg.flags?.['vtm-v20']?.combat;
+  const resolved = !!cur?.resolved;
+  const base = rec.meta?.base;
+  if (!base) return {};
+  const net = (base.attackSuccesses || 0) - (Number(ctx.total) || 0);
+  const hit = net > 0;
+  ctx.showDamageBtn = hit && !resolved;
+  ctx.hitLabel = hit ? `${base.weaponName} hits with ${net} net success${net > 1 ? 'es' : ''}!` : null;
+  ctx.defendedLabel = hit ? null : rec.meta.defendedText;
+  let combat;
+  if (!resolved) {
+    if (hit) combat = { ...base, netSuccesses: net };
+    else if (cur) combat = null;
+  }
+  return {
+    combat,
+    summary: hit ? `Attack hits with ${net} net success${net > 1 ? 'es' : ''}` : 'Attack defended',
+    warn: resolved ? "Damage already rolled — later cards won't change." : '',
+    after: 'after damage',
+  };
+});
+
+registerCardKind('damage', ({ ctx, rec, options }) => {
+  if (ctx.disarmMode) {
+    const ok = (Number(ctx.dmgSuccesses) || 0) > (Number(ctx.disarmStr) || 0);
+    ctx.disarmSuccess = ok;
+    return { summary: ok ? 'Disarms' : 'No disarm', warn: 'A disarm that already happened stays; adjust by hand.' };
+  }
+  if (ctx.kissMode) return { summary: `${ctx.dmgSuccesses} damage successes`, warn: 'The Kiss already resolved; adjust by hand.' };
+  const soak = ctx.soakSkipped ? 0 : (Number(ctx.soakSuccesses) || 0);
+  const rawNet = Math.max((Number(ctx.dmgSuccesses) || 0) - soak, 0);
+  const m = rec.meta || {};
+  const target = m.targetActorId ? getActor(m.targetActorId, m.targetTokenId) : null;
+  const dt = m.dt || ctx.damageType;
+  // Kindred halve bashing after soak. Cards that didn't halve when rolled
+  // (fixed-damage hazards) keep not halving.
+  const origRaw = Math.max((Number(rec.ctx.dmgSuccesses) || 0) - (rec.ctx.soakSkipped ? 0 : (Number(rec.ctx.soakSuccesses) || 0)), 0);
+  const halve = m.halve ?? (Number(rec.ctx.netDamage) !== origRaw);
+  const net = (target && halve) ? finalDamageAfterSoak(target, rawNet, dt) : rawNet;
+  ctx.netDamage = net;
+  ctx.noDamage = net === 0;
+  ctx.damageAdjustment = rawNet !== net ? `Vampire bashing damage halved: ${rawNet} to ${net}.` : null;
+
+  // state.netDamage = damage actually on the health track from this card
+  const applied = rec.state?.netDamage ?? rec.ctx.netDamage ?? 0;
+  const delta = net - applied;
+  const adjust = !!(target && delta && options?.adjustHealth !== false);
+  return {
+    summary: `Net damage ${applied} → ${net}${target ? '' : ' (adjust health by hand)'}`,
+    state: { netDamage: adjust ? net : applied },
+    audit: adjust ? [`health ${delta > 0 ? '+' : ''}${delta} ${dt}`] : [],
+    apply: adjust ? async () => {
+      if (delta > 0) {
+        await applyHealthDamage(target, delta, dt);
+        await checkIncapacitated(target);
+      } else {
+        await removeHealthDamage(target, -delta, dt);
+      }
+    } : null,
+  };
+});
+
+registerCardKind('resisted', ({ ctx, rec }) => {
+  const net = (Number(ctx.escTotal) || 0) - (Number(ctx.holdTotal) || 0);
+  ctx.net = net;
+  ctx.escaped = net > 0;
+  const changed = ctx.escaped !== !!rec.ctx.escaped;
+  return {
+    summary: ctx.escaped ? `${ctx.escaperName} breaks free (${net} net)` : `${ctx.escaperName} stays held`,
+    warn: changed ? 'The grapple result already applied stays; adjust by hand.' : '',
+  };
+});
