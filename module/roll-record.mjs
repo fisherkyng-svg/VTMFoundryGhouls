@@ -194,18 +194,16 @@ export function registerRollRecordHooks() {
       const rec = m?.flags?.[SYS]?.rollCard;
       return !!(game.user.isGM && rec && cardEntries(rec.template, rec.ctx, rec.meta).length);
     };
-    options.push({
-      name: 'Edit roll…', label: 'Edit roll…',
-      icon: '<i class="fas fa-pen-to-square"></i>',
-      condition: has,
-      callback: li => openEditDialog(msgOf(li)),
-    });
-    options.push({
-      name: 'Revert edit', label: 'Revert edit',
-      icon: '<i class="fas fa-rotate-left"></i>',
-      condition: li => has(li) && !!msgOf(li)?.flags?.[SYS]?.rollCard?.originalContent,
-      callback: li => revertEdit(msgOf(li)),
-    });
+    // v14 entries use label / visible / onClick(event, target); v13 used
+    // name / condition / callback(li). Give only the set this core expects,
+    // so nothing fires twice through a compatibility shim.
+    const v14 = (game.release?.generation ?? 13) >= 14;
+    const entry = (label, icon, visible, run) => v14
+      ? { label, icon, visible, onClick: (_event, target) => run(msgOf(target)) }
+      : { name: label, icon, condition: visible, callback: li => run(msgOf(li)) };
+    options.push(entry('Edit roll…', '<i class="fas fa-pen-to-square"></i>', li => has(li), openEditDialog));
+    options.push(entry('Revert edit', '<i class="fas fa-rotate-left"></i>',
+      li => has(li) && !!msgOf(li)?.flags?.[SYS]?.rollCard?.originalContent, revertEdit));
   };
   Hooks.on('getChatMessageContextOptions', addOptions); // v13+
   Hooks.on('getChatLogEntryContext', addOptions);       // v12
