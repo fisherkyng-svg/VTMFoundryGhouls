@@ -19,7 +19,8 @@ export function registerInitiativeHooks() {
     const actor = combatant.actor;
     if (!actor) return;
 
-    const wp = actor.system.woundPenalty || 0;
+    // Nightmares and similar conditions take dice from actions, not initiative
+    const wp = (actor.system.woundPenalty || 0) - (actor.system.conditionPenalty || 0);
     const dex = actor.system.attributes?.dexterity || 0;
     const wits = actor.system.attributes?.wits || 0;
     const cel = celerityLevel(actor);
@@ -154,7 +155,7 @@ async function rerollAllInitiative(combat) {
     const dex = c.actor.system.attributes?.dexterity || 0;
     const wits = c.actor.system.attributes?.wits || 0;
     const cel = celerityLevel(c.actor);
-    const wp = c.actor.system.woundPenalty || 0;
+    const wp = (c.actor.system.woundPenalty || 0) - (c.actor.system.conditionPenalty || 0);
     // Raw random instead of Roll so Dice So Nice doesn't show 3D dice
     const d10 = Math.floor(Math.random() * 10) + 1;
     let init = d10 + dex + wits + cel + wp;

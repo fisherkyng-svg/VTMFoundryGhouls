@@ -26,7 +26,7 @@ globalThis.ui = { notifications: { info() {}, warn() {} } };
 const H = 3600, D = 86400;
 globalThis.CALENDARIA = { api: {
   getActiveZone: () => null,
-  formatDate: () => '19 January 1998',
+  formatDate: (c, preset) => c ? `19 January 1998, ${c.hour % 12 || 12}:${String(c.minute).padStart(2, '0')} ${c.hour < 12 ? 'AM' : 'PM'}${preset ? '' : ''}` : '19 January 1998',
   getActiveCalendar: () => ({
     days: { hoursPerDay: 24, minutesPerHour: 60, secondsPerMinute: 60 },
     timeToComponents: t => { const s = ((t % D) + D) % D; return { hour: Math.floor(s / H), minute: Math.floor((s % H) / 60), second: s % 60 }; },
@@ -52,7 +52,7 @@ test('Calendar: passing sunset charges vampires, ghoul companion gains WP only, 
   assert.equal(moth.system.blood.value, 0); assert.equal(moth.system.willpower.value, 5);
   assert.equal(deedee.system.blood.value, 3); assert.equal(deedee.system.willpower.value, 5);
   assert.equal(villain.updates.length, 0);
-  assert.match(chat.at(-1).content, /Nightfall \(1 night\) — 19 January 1998/);
+  assert.match(chat.at(-1).content, /Nightfall \(1 night\) — sunset 19 January 1998, 5:40 PM/);
   assert.match(chat.at(-1).content, /⚠ empty/);
   assert.equal(enzo.updates.at(-1)[1].vtmNightfall, true);
 });

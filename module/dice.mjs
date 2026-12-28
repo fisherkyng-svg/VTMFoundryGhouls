@@ -435,7 +435,7 @@ export async function rollDicePool(actor, { trait, trait2, label, pool, difficul
 
 // Roll a fixed-size pool with no dialog. Used when the pool is already determined
 // (e.g. resolution phase reload rolls).
-export async function rollFixedPool(actor, { pool, difficulty = 6, label = 'Roll', specialty = false } = {}) {
+export async function rollFixedPool(actor, { pool, difficulty = 6, label = 'Roll', specialty = false, meta = {} } = {}) {
   pool = Math.max(pool, 1);
   const roll = new Roll(`${pool}d10`);
   await roll.evaluate();
@@ -476,7 +476,7 @@ export async function rollFixedPool(actor, { pool, difficulty = 6, label = 'Roll
     actorImg: actor?.img ?? game.user.avatar,
     actorName: actor?.name ?? game.user.name,
     label, pool, difficulty, specialty, dice, total, outcome, portraitStyle,
-  });
+  }, meta);
 
   await showDice(roll, actor);
   await ChatMessage.create({

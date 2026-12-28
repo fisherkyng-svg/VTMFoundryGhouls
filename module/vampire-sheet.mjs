@@ -5,7 +5,7 @@ import { showDice, promptRollAdjust } from './dice.mjs';
 import { TRAIT_DESCRIPTIONS } from './trait-descriptions.mjs';
 import { ChargenWizard } from './chargen.mjs';
 import { applyHealthDamage, checkIncapacitated, computeSoakPool, finalDamageAfterSoak, getCondition, clinchInflictDamage, clinchEscape, holdEscape, standUp } from './combat.mjs';
-import { blindedDifficulty, hasStatus, statusIconVisibility, FRENZY_STATUS_ID, ROTSCHRECK_STATUS_ID } from './status-effects.mjs';
+import { blindedDifficulty, hasStatus, statusIconVisibility, FRENZY_STATUS_ID, ROTSCHRECK_STATUS_ID, NIGHTMARES_STATUS_ID } from './status-effects.mjs';
 import { archetypeInfo } from './archetypes-data.mjs';
 import { archetypeAuthentic, clanAuthentic, traitAuthentic } from './authentic-store.mjs';
 import { clanWeaknessInfo, clanItemInfo, clanOptions } from './clan-weaknesses.mjs';
@@ -854,6 +854,8 @@ export class VampireSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
       fx.push({ name: 'Movement Burst', icon: 'fa-wind', desc: `Movement speed x${celerityLevel(actor) + 1}` });
     if (actor.getFlag('vtm-v20', 'celerityActions'))
       fx.push({ name: 'Speed Burst', icon: 'fa-forward', desc: `+${Math.floor((celerityLevel(actor) || 0))} half-pools of action dice this round. Dex pools lose the Celerity bonus.` });
+    if (actor.statuses?.has(NIGHTMARES_STATUS_ID))
+      fx.push({ name: 'Nightmares', icon: 'fa-bed', desc: 'Failed the Nightmares roll on waking: -1 die on all actions tonight. Cleared at the next Nightfall.' });
     const celUsed = actor.getFlag('vtm-v20', USED_FLAG) || 0;
     if (celUsed)
       fx.push({ name: 'Celerity Actions', icon: 'fa-bolt', desc: `${celUsed} extra action${celUsed > 1 ? 's' : ''} this turn, full pool each, at the end of the turn. Dexterity and initiative -${celUsed}.` });

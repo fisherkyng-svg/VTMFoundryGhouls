@@ -1,4 +1,5 @@
 import { computeMovement } from './movement.mjs';
+import { NIGHTMARES_STATUS_ID } from './status-effects.mjs';
 
 const f = foundry.data.fields;
 
@@ -97,6 +98,8 @@ export class MortalData extends foundry.abstract.TypeDataModel {
     }
     this.rawWoundPenalty = this.woundPenalty;
     if (this.parent?.getFlag('vtm-v20', 'wpIgnoreWounds')) this.woundPenalty = 0;
+    this.conditionPenalty = this.parent?.statuses?.has(NIGHTMARES_STATUS_ID) ? -1 : 0;
+    this.woundPenalty += this.conditionPenalty;
 
     if (this.parent) this.movement = computeMovement(this.parent);
   }

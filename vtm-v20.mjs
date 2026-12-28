@@ -28,6 +28,7 @@ import {
   STRUGGLING_IMMOBILIZED_STATUS_ID,
   FRENZY_STATUS_ID,
   ROTSCHRECK_STATUS_ID,
+  NIGHTMARES_STATUS_ID,
   iterableValues,
 } from './module/status-effects.mjs';
 
@@ -151,6 +152,15 @@ const OTHER_STATUS_EFFECTS = [
     img: 'systems/vtm-v20/VTM icons/rotschreck-status.svg',
     origin: 'status',
     statuses: [ROTSCHRECK_STATUS_ID],
+  },
+  {
+    id: NIGHTMARES_STATUS_ID,
+    name: 'Nightmares (\u22121 die)',
+    label: 'Nightmares (\u22121 die)',
+    icon: 'icons/svg/sleep.svg',
+    img: 'icons/svg/sleep.svg',
+    origin: 'status',
+    statuses: [NIGHTMARES_STATUS_ID],
   },
 ];
 

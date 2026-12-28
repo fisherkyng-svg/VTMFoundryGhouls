@@ -14,6 +14,8 @@ export const PRONE_STATUS_ID = 'vtm-prone';
 export const KNOCKDOWN_STATUS_ID = 'vtm-knockdown';
 export const FRENZY_STATUS_ID = 'vtm-frenzy';
 export const ROTSCHRECK_STATUS_ID = 'vtm-rotschreck';
+// Nightmares flaw (V20 p. 484): failed Willpower roll on waking, -1 die on all actions that night
+export const NIGHTMARES_STATUS_ID = 'vtm-nightmares';
 
 export function iterableValues(value) {
   if (!value) return [];

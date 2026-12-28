@@ -91,7 +91,19 @@ Logic lives in `module/celerity-v20.mjs`. Its pure helpers have tests: `node --t
 - The sheet's Blood + and −, Willpower squares and Health boxes pass a `vtmHand` option with their update.
 - The active GM whispers all GMs when a non-GM makes one.
 
-**Settings:** Calendar Nightfall, Calendar Nightfall includes Companions, Fallback waking hour, Report hand edits to the GM.
+**Nightfall card** names the sunset it crossed (e.g. "sunset 20 January 1998, 5:41 PM"), so it's clear why a move triggered it.
+
+**Nightmares flaw** (V20 p. 484)
+- Anyone included in a night (calendar or Night passes) who has a merit or flaw item named **Nightmares** wakes and rolls.
+- Each Nightfall first clears last night's **Nightmares (−1 die)** status (`vtm-nightmares`).
+- The roll is **permanent Willpower** at difficulty 7 (V20 p. 266: Willpower rolls use the rating).
+  - **Prompt** (default): a chat card with a Roll button for the owner or the GM.
+  - **Automatic:** Nightfall rolls it.
+- A failure or botch sets the status. A botch adds the "still locked in a nightmare" note. Jumping several nights rolls once.
+- The roll card is a normal roll card, so Edit roll works on it, and the status follows the edited result (card kind `nightmares`).
+- The status takes 1 die from every action pool. It does this through `system.conditionPenalty`, which is folded into `woundPenalty` after Frenzy and Willpower zero the wounds. Initiative subtracts it back out.
+
+**Settings:** Calendar Nightfall, Calendar Nightfall includes Companions, Fallback waking hour, Nightmares roll (Prompt / Automatic), Report hand edits to the GM.
 
 **Code:** `module/nightfall.mjs`. Tests: `tests/nightfall*.test.mjs`.
 
@@ -114,13 +126,14 @@ Logic lives in `module/celerity-v20.mjs`. Its pure helpers have tests: `node --t
 | `module/discipline-effects.mjs` | Dexterity bonus by Celerity mode |
 | `module/vampire-sheet.mjs` | Celerity bolt, V20 confirm, end-of-turn slots, realloc, full auto prompt; roll cards through renderRollCard with damage meta; hand-edit tags on Blood/WP/Health clicks |
 | `module/combat.mjs` | V20 abort paths, full auto bonus, Celerity labels; Edit roll card kinds, attack seed, damage meta |
-| `module/initiative.mjs` | Initiative correction, end-of-turn slot order, flag cleanup |
+| `module/initiative.mjs` | Initiative correction, end-of-turn slot order, flag cleanup; condition penalties left out of initiative |
 | `vtm-v20.mjs` | Setting, Edit roll and Nightfall registration; `game.vtm.openNightfall` |
 | `module/roll-record.mjs` | New: roll records, Edit roll / Revert, tallyDice |
 | `tests/roll-record*.test.mjs` | New: tally equivalence, recounts, combat card flows |
 | `module/dice.mjs` | Roll cards through renderRollCard |
 | `module/nightfall.mjs` | New: calendar Nightfall, Nightfall window, hand-edit report |
-| `tests/nightfall*.test.mjs` | New: sunset counting, presets, calendar flow, XP grouping, hand-edit whispers |
+| `tests/nightfall*.test.mjs`, `tests/nightmares.test.mjs` | Sunset counting, presets, calendar flow, XP grouping, hand-edit whispers, Nightmares prompt/auto/botch |
+| `module/status-effects.mjs`, `module/vampire-data.mjs`, `module/mortal-data.mjs` | Nightmares status and its -1 die (`conditionPenalty`) |
 | `system.json` | Fork manifest |
 
 ## Merging upstream

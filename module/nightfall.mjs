@@ -10,12 +10,17 @@
 // - Hand-edit report: sheet clicks on Blood, Willpower and Health carry a
 //   vtmHand option; the GM is whispered when a player makes one.
 
+import { NIGHTMARES_STATUS_ID } from './status-effects.mjs';
+import { rollFixedPool } from './dice.mjs';
+import { registerCardKind } from './roll-record.mjs';
+
 const SYS = 'vtm-v20';
 const S = {
   calendar: 'nightfallCalendar',
   companions: 'nightfallCompanions',
   hour: 'nightfallHour',
   report: 'handEditReport',
+  nightmares: 'nightmaresMode',
 };
 const BIG_JUMP = 7;
 const HEALTH_STATES = ['empty', 'bashing', 'lethal', 'aggravated'];
@@ -77,6 +82,13 @@ export function registerNightfallSettings() {
     hint: 'Hour of the night boundary when Calendaria gives no sunset (0-23).',
     scope: 'world', config: true, type: Number, default: 18, range: { min: 0, max: 23, step: 1 },
   });
+  game.settings.register(SYS, S.nightmares, {
+    name: 'Nightmares roll',
+    hint: 'Characters with the Nightmares flaw roll Willpower (diff 7) at each Nightfall; a failure gives -1 die on all actions that night (V20 p. 484). Prompt: a chat card with a Roll button for the player (or GM). Automatic: Nightfall rolls it.',
+    scope: 'world', config: true, type: String,
+    choices: { prompt: 'Prompt the player', auto: 'Roll automatically' },
+    default: 'prompt',
+  });
   game.settings.register(SYS, S.report, {
     name: 'Report hand edits to the GM',
     hint: 'Whisper the GM when a player changes Blood, Willpower or Health by clicking the sheet.',
@@ -113,8 +125,18 @@ export function worldClock() {
     if (!Number.isFinite(h)) h = fallbackHour;
     return dayStart + Math.round(h * sph);
   };
-  const dateLabel = () => {
-    try { return cApi?.formatDate?.() ?? ''; } catch { return ''; }
+  const dateLabel = (t = null) => {
+    try {
+      if (t == null) return cApi?.formatDate?.() ?? '';
+      const c = comps(t);
+      const out = c ? cApi?.formatDate?.(c, 'datetime12') : null;
+      if (out) return out;
+      if (c && Number.isFinite(c.hour)) {
+        const h12 = c.hour % 12 || 12;
+        return `${h12}:${String(c.minute || 0).padStart(2, '0')} ${c.hour < 12 ? 'AM' : 'PM'}`;
+      }
+    } catch { /* fall through */ }
+    return '';
   };
   return { secondsPerDay: spd, dayStartOf, sunsetOf, dateLabel, source: useSun ? 'Calendaria sunset' : `${fallbackHour}:00` };
 }
@@ -166,7 +188,7 @@ function stateOf(actor) {
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // rows: [{ actor, blood, wp, full, xp }]
-export async function applyNightfall(rows, { title = 'Nightfall', reason = '' } = {}) {
+export async function applyNightfall(rows, { title = 'Nightfall', reason = '', wake = false } = {}) {
   const lines = [];
   const xpGroups = new Map();
   for (const r of rows) {
@@ -193,12 +215,101 @@ export async function applyNightfall(rows, { title = 'Nightfall', reason = '' } 
   for (const [amount, actors] of xpGroups) {
     if (xpApi?.award) await xpApi.award(actors, amount, reason || title);
   }
-  if (!lines.length) return;
-  await ChatMessage.create({
+  if (lines.length) await ChatMessage.create({
     speaker: { alias: 'Nightfall' },
     content: `<div class="vtm-roll"><div class="roll-info" style="padding:6px 0"><span class="roll-actor"><i class="fas fa-moon"></i> ${esc(title)}</span></div>
       <ul style="margin:4px 0 6px 18px;padding:0;">${lines.join('')}</ul></div>`,
     style: CONST.CHAT_MESSAGE_STYLES.OTHER,
+  });
+  // A night passed: everyone with the Nightmares flaw wakes and rolls
+  if (wake) {
+    for (const r of rows) if (hasNightmaresFlaw(r.actor)) await wakeNightmares(r.actor);
+  }
+}
+
+// ------------------------------------------------------------ nightmares ----
+
+const NIGHTMARES_RE = /^\s*nightmares?\b/i;
+export const hasNightmaresFlaw = actor => !!actor?.items?.some?.(i => i.type === 'merit' && NIGHTMARES_RE.test(i.name || ''));
+
+export async function setNightmares(actor, on) {
+  if (!actor) return;
+  const has = !!actor.statuses?.has(NIGHTMARES_STATUS_ID);
+  if (has === !!on) return;
+  await actor.toggleStatusEffect(NIGHTMARES_STATUS_ID, { active: !!on });
+}
+
+// Nightfall: clear last night's condition, then roll now or prompt the player
+async function wakeNightmares(actor) {
+  await setNightmares(actor, false);
+  const id = foundry.utils.randomID();
+  await actor.setFlag(SYS, 'nightmares', { id, state: 'pending' });
+  if (setting(S.nightmares, 'prompt') === 'auto') return rollNightmares(actor, id);
+  await ChatMessage.create({
+    speaker: { alias: 'Nightmares' },
+    content: `<div class="vtm-roll"><div class="roll-info" style="padding:6px 0"><span class="roll-actor"><i class="fas fa-bed"></i> ${esc(actor.name)} wakes from nightmares</span></div>
+      <div class="roll-meta">Roll Willpower (rating ${Number(actor.system.willpower?.max) || 0}, difficulty 7). Fail: -1 die on all actions tonight.</div>
+      <div class="vtm-nightmares-slot" data-actor="${actor.uuid}" data-night="${id}" style="padding:4px 0 6px"></div></div>`,
+    flags: { [SYS]: { nightmarePrompt: { actorUuid: actor.uuid, id } } },
+    style: CONST.CHAT_MESSAGE_STYLES.OTHER,
+  });
+}
+
+export async function rollNightmares(actor, id) {
+  const flag = actor.getFlag(SYS, 'nightmares');
+  if (!flag || flag.id !== id || flag.state !== 'pending') {
+    ui.notifications.info(`${actor.name}: tonight's Nightmares roll is already done.`);
+    return null;
+  }
+  await actor.setFlag(SYS, 'nightmares', { id, state: 'rolling' });
+  const pool = Math.max(Number(actor.system.willpower?.max) || 0, 1);
+  const res = await rollFixedPool(actor, { pool, difficulty: 7, label: 'Nightmares (Willpower)', meta: { kind: 'nightmares', actorUuid: actor.uuid } });
+  const failed = res?.outcome !== 'success';
+  await setNightmares(actor, failed);
+  await actor.setFlag(SYS, 'nightmares', { id, state: res?.outcome || 'failure' });
+  if (failed) {
+    const botch = res?.outcome === 'botch';
+    await ChatMessage.create({
+      speaker: { alias: 'Nightmares' },
+      content: `<div class="vtm-roll"><div class="roll-meta"><i class="fas fa-bed"></i> ${esc(actor.name)}: -1 die on all actions tonight.${botch ? ' <b>Botch:</b> even awake, still believes they are locked in a nightmare.' : ''}</div></div>`,
+      style: CONST.CHAT_MESSAGE_STYLES.OTHER,
+    });
+  }
+  return res;
+}
+
+// Edit roll on a Nightmares card: the condition follows the new result
+registerCardKind('nightmares', ({ ctx, rec }) => {
+  const failed = ctx.outcome !== 'success';
+  return {
+    summary: failed ? 'Nightmares: -1 die tonight' : 'No Nightmares penalty tonight',
+    apply: async () => {
+      const actor = rec.meta?.actorUuid ? fromUuidSync(rec.meta.actorUuid) : null;
+      await setNightmares(actor, failed);
+    },
+  };
+});
+
+function bindNightmarePrompt(msg, html) {
+  const root = html?.[0] ?? html;
+  const slot = root?.querySelector?.('.vtm-nightmares-slot');
+  if (!slot) return;
+  const actor = fromUuidSync(slot.dataset.actor);
+  const id = slot.dataset.night;
+  const flag = actor?.getFlag(SYS, 'nightmares');
+  if (!actor) { slot.textContent = 'Character not found.'; return; }
+  if (!flag || flag.id !== id) { slot.innerHTML = '<i style="opacity:.6">Expired: a later Nightfall replaced this roll.</i>'; return; }
+  if (flag.state !== 'pending') {
+    const ok = flag.state === 'success';
+    slot.innerHTML = `<i style="opacity:.8">${flag.state === 'rolling' ? 'Rolling…' : ok ? 'Rolled: no penalty tonight.' : 'Rolled: -1 die tonight.'}</i>`;
+    return;
+  }
+  if (!actor.isOwner) { slot.innerHTML = '<i style="opacity:.6">Waiting for the player to roll.</i>'; return; }
+  slot.innerHTML = '<button type="button" class="vtm-nightmares-roll"><i class="fas fa-dice-d10"></i> Roll Willpower (diff 7)</button>';
+  slot.querySelector('button').addEventListener('click', async ev => {
+    ev.currentTarget.disabled = true;
+    await rollNightmares(actor, id);
+    slot.innerHTML = '<i style="opacity:.8">Rolled.</i>';
   });
 }
 
@@ -212,18 +323,20 @@ async function onWorldTime(worldTime, dt) {
   if (!isActiveGM() || !setting(S.calendar, true)) return;
   if (!(dt > 0)) return;
   const clock = worldClock();
-  const nights = countSunsets({ t0: worldTime - dt, t1: worldTime, ...clock }).length;
+  const crossed = countSunsets({ t0: worldTime - dt, t1: worldTime, ...clock });
+  const nights = crossed.length;
   if (!nights) return;
   const { pcs, companions } = nightfallActors();
   const actors = [...pcs, ...(setting(S.companions, true) ? companions : [])];
-  const date = clock.dateLabel();
-  const title = `Nightfall (${nights} night${nights > 1 ? 's' : ''})${date ? ` — ${date}` : ''}`;
+  // Say which sunset fired it, so a surprise trigger is easy to read
+  const sunsetAt = clock.dateLabel(crossed.at(-1));
+  const title = `Nightfall (${nights} night${nights > 1 ? 's' : ''})${sunsetAt ? ` — ${nights > 1 ? 'last ' : ''}sunset ${sunsetAt}` : ''}`;
   if (nights >= BIG_JUMP) {
     ui.notifications.info(`The calendar moved ${nights} nights. Check the Nightfall window before applying.`);
     return openNightfall({ mode: 'night', nights, title, companionsTicked: setting(S.companions, true) });
   }
   const p = presetFor('night', nights);
-  await applyNightfall(actors.map(actor => ({ actor, ...p })), { title });
+  await applyNightfall(actors.map(actor => ({ actor, ...p })), { title, wake: true });
 }
 
 // --------------------------------------------------------------- window ----
@@ -329,7 +442,7 @@ export function openNightfall(opts = {}) {
             : mode === 'story' ? 'End of Story' : 'End of Chapter';
           const title = opts.title && mode === 'night' ? opts.title : (reason ? `${label} — ${reason}` : label);
           const rows = read(root).filter(r => r.tick && r.actor);
-          await applyNightfall(rows, { title, reason: reason || label });
+          await applyNightfall(rows, { title, reason: reason || label, wake: mode === 'night' });
         },
       },
       cancel: { label: 'Cancel' },
@@ -400,6 +513,7 @@ function onSceneControls(controls) {
 }
 
 export function registerNightfallHooks() {
+  Hooks.on('renderChatMessageHTML', (msg, html) => bindNightmarePrompt(msg, html));
   Hooks.on('updateWorldTime', onWorldTime);
   Hooks.on('updateActor', onUpdateActor);
   Hooks.on('getSceneControlButtons', onSceneControls);

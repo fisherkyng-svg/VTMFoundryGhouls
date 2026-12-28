@@ -1,5 +1,5 @@
 import { computeMovement } from './movement.mjs';
-import { FRENZY_STATUS_ID, ROTSCHRECK_STATUS_ID } from './status-effects.mjs';
+import { FRENZY_STATUS_ID, ROTSCHRECK_STATUS_ID, NIGHTMARES_STATUS_ID } from './status-effects.mjs';
 
 const f = foundry.data.fields;
 
@@ -124,6 +124,11 @@ export class VampireData extends foundry.abstract.TypeDataModel {
     if (this.parent?.getFlag('vtm-v20', 'wpIgnoreWounds')) this.woundPenalty = 0;
     // The Beast feels no pain: frenzy and the Red Fear ignore wound penalties
     if (this.parent?.statuses?.has(FRENZY_STATUS_ID) || this.parent?.statuses?.has(ROTSCHRECK_STATUS_ID)) this.woundPenalty = 0;
+    // Conditions that take dice from every action ride on the wound penalty
+    // so every pool picks them up; frenzy and Willpower don't cancel them.
+    // Initiative subtracts conditionPenalty back out.
+    this.conditionPenalty = this.parent?.statuses?.has(NIGHTMARES_STATUS_ID) ? -1 : 0;
+    this.woundPenalty += this.conditionPenalty;
 
     if (this.parent) this.movement = computeMovement(this.parent);
   }
